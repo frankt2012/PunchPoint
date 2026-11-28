@@ -57,7 +57,7 @@ The screen returns to the PIN pad by itself, so it can be left open all day.
 
 **Employees can check their own hours.** After typing their PIN, **My punches** shows the current
 pay period day by day — clock-in, clock-out, breaks, daily totals and the period total, plus
-whether the time card has been approved. It needs no supervisor and closes itself after a minute.
+the period total. It needs no supervisor and closes itself after a minute.
 
 ## Adding an employee
 
@@ -96,7 +96,6 @@ Corrections:
 * **Add punch** — a missed punch, or vacation/holiday/sick hours.
 * **Edit this day's punches** — from the day detail window.
 * **Adjust hours** — a permanent +/- adjustment in minutes for this time card.
-* **Approve time card** — marks it reviewed.
 
 Punches can also be edited directly on the **Punches** screen, filtered by date and employee.
 
@@ -165,7 +164,7 @@ configured hours for that day, and the day is marked green on the time card.
 
 ## PDF reports
 
-Reports → choose any report → **PDF**. The time card, hours summary, approvals and payroll
+Reports → choose any report → **PDF**. The time card, hours summary and payroll
 summary all print to a proper PDF with page numbers, using the same hours format as the screen.
 
 ## Emailing the summary at the end of a pay period
@@ -275,7 +274,7 @@ To move PunchPoint to another PC, install it there and copy the contents of
 extra characters. Check Employees.
 
 **A day is orange** — a punch is missing. Open the day, press Add punch, add the missing
-IN or OUT, then approve the time card.
+IN or OUT, then check the totals.
 
 **Nothing appears on the clock screen** — no active employees, or the app is open on
 another user session. Only one instance can run at a time.

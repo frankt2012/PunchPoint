@@ -87,7 +87,6 @@ public sealed class DashboardScreen : ScreenBase
         _grid.Columns.Add(Column("Regular", 0.9f));
         _grid.Columns.Add(Column("Overtime", 0.9f));
         _grid.Columns.Add(Column("Total", 0.9f));
-        _grid.Columns.Add(Column("Approved", 0.9f));
         _grid.Columns.Add(Column("Issues", 0.9f));
 
         var gridHost = new Panel { Dock = DockStyle.Fill, Padding = new Padding(18, 0, 18, 16) };
@@ -183,16 +182,12 @@ public sealed class DashboardScreen : ScreenBase
                 totalMinutes += total;
                 employeeIssues = summary.IssueCount;
 
-                var card = Services.Store.GetTimeCard(employee.Id, period.Id);
-                bool approved = card?.Approved ?? false;
-
                 _grid.Rows.Add(
                     employee.SortName,
                     status.IsClockedIn ? $"{Fmt.Time(status.Since ?? now)}" : "—",
                     Fmt.HoursOrDash(regular),
                     Fmt.HoursOrDash(overtime),
                     Fmt.HoursOrDash(total),
-                    approved ? "Yes" : "",
                     employeeIssues > 0 ? employeeIssues.ToString() : "");
 
                 if (employeeIssues > 0)

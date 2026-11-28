@@ -32,7 +32,7 @@ public sealed class ActivityLogDialog : Form
 
         var note = new Label
         {
-            Text = "Every change PunchPoint records: imports, edits, approvals, settings and backups. Newest first.",
+            Text = "Every change PunchPoint records: imports, edits, settings and backups. Newest first.",
             Font = Theme.Small,
             ForeColor = Theme.TextMuted,
             Dock = DockStyle.Top,

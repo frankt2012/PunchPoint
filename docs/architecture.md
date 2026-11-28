@@ -32,7 +32,7 @@ x64 and ARM64). One file: `C:\ProgramData\PunchPoint\punchpoint.db`.
 * Times are stored as local `yyyy-MM-dd HH:mm:ss` strings; dates as `yyyy-MM-dd`.
   Sorting and range queries work lexicographically, and the values are human-readable
   when someone opens the database with a SQLite browser.
-* `audit_log` records the important actions (punch edits, approvals, imports).
+* `audit_log` records the important actions (punch edits, imports, settings).
 
 ## Time calculation
 

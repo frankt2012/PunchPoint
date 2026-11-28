@@ -3,6 +3,26 @@
 What changed in each release, in plain language. Update checks read the newest **published**
 release, so a version stays a draft here until it has been tested on Windows.
 
+## 1.6.10 — 2026-11-28
+
+**The time-card approval step is gone.**
+
+Having an approval that was never used meant a blank "Approved" column on the dashboard, an
+"Approved" column in every payroll file, a report that never emptied, and a line in the
+end-of-period email saying cards were not approved. It is removed rather than hidden:
+
+- The **Approve** button in Punch Editing is gone.
+- The Dashboard no longer has an "Approved" column.
+- Payroll CSV and PDF exports no longer have an "Approved" column, and the "only export approved
+  time cards" option is gone. **Your payroll export is one column shorter than before** — Total
+  is now the last column.
+- The *Time Card Approvals* report is gone from Reports, and `punchpoint report approvals` from
+  the command line.
+- The payroll email no longer mentions unapproved cards.
+- Settings no longer has "Warn before exporting a period that is not fully approved".
+- Nothing is deleted from the database: the columns remain, so history (including anything the
+  timeQplus import recorded) is untouched.
+
 ## 1.6.9 — 2026-11-27
 
 **Employees can check their own punches.**

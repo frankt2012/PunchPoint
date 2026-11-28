@@ -13,7 +13,6 @@ public sealed class ImportScreen : ScreenBase
     private readonly CheckBox _doEmployees = Theme.Check("Import employees");
     private readonly CheckBox _doSettings = Theme.Check("Copy company rules (overtime, rounding, day change)");
     private readonly CheckBox _doMisc = Theme.Check("Import paid hours (vacation / holiday / sick rows)");
-    private readonly CheckBox _doApprovals = Theme.Check("Import approved time cards");
     private readonly CheckBox _deactivateStale = Theme.Check("Deactivate employees with no punches in the last 90 days");
     private readonly CheckBox _useDates = Theme.Check("Only import punches in this date range");
     private readonly DateTimePicker _from = Theme.Date(130);
@@ -139,7 +138,7 @@ public sealed class ImportScreen : ScreenBase
             FlowDirection = FlowDirection.TopDown,
             AutoSize = true,
             WrapContents = false,
-            Controls = { _doEmployees, _doSettings, _doMisc, _doApprovals, _deactivateStale },
+            Controls = { _doEmployees, _doSettings, _doMisc, _deactivateStale },
         });
 
         var directionRow = new FlowLayoutPanel { FlowDirection = FlowDirection.LeftToRight, AutoSize = true, WrapContents = false };
@@ -557,7 +556,6 @@ public sealed class ImportScreen : ScreenBase
             ImportEmployees = _doEmployees.Checked,
             ImportSettings = _doSettings.Checked,
             ImportMiscHours = _doMisc.Checked,
-            ImportApprovals = _doApprovals.Checked,
             InactiveAfterDaysWithoutPunch = _deactivateStale.Checked ? 90 : 0,
             ImportHolidays = true,
             ImportPayPeriods = true,

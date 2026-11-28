@@ -21,7 +21,6 @@ public sealed class ReportsScreen : ScreenBase
         ("Daily Totals By Employee", "Every employee's totals, grouped by employee"),
         ("Attendance", "Late arrivals, early outs and absences per employee"),
         ("Raw Transactions", "Every punch exactly as recorded"),
-        ("Time Card Approvals", "Time cards still waiting for approval"),
         ("Employee Profiles", "Names, PINs, badges, shifts and status"),
         ("Shifts", "Shift rules and lunch settings"),
         ("Holidays", "Paid holidays for the year"),
@@ -181,8 +180,6 @@ public sealed class ReportsScreen : ScreenBase
                 : ReportBuilder.Attendance(store, period, settings, _employees),
             "Raw Transactions" => period is null ? null
                 : ReportBuilder.RawTransactions(store, period),
-            "Time Card Approvals" => period is null ? null
-                : ReportBuilder.Unapproved(store, period, settings, _employees),
             "Employee Profiles" => ReportBuilder.EmployeeProfiles(store),
             "Shifts" => ReportBuilder.Shifts(store),
             "Holidays" => ReportBuilder.Holidays(store),

@@ -33,13 +33,11 @@ public static class PeriodMailer
             byte[] pdf = PdfReports.ToBytes(table, settings.CompanyName);
 
             int total = rows.Sum(r => r.Result.TotalMinutes);
-            int unapproved = rows.Count(r => !r.Approved);
 
             string body =
                 $"{settings.CompanyName}\r\n" +
                 $"Pay period {period.Start:MMM d} – {period.End:MMM d, yyyy}\r\n\r\n" +
                 $"{rows.Count} employee(s), {ReportBuilder.Hours(total, settings.TotalsFormat)} in total.\r\n" +
-                (unapproved > 0 ? $"{unapproved} time card(s) were not approved.\r\n" : "") +
                 "\r\nThe attached PDF has one line per employee.\r\n\r\n" +
                 $"(Sent automatically by PunchPoint on {DateTime.Now:g}.)";
 

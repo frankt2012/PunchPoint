@@ -82,7 +82,7 @@ public static class Program
 
             Reports
               punchpoint report [name] [--db <file>] [--period <n>]   Print a report as text
-              Names: attendance, hours, approvals, missing
+              Names: attendance, hours, missing
 
             Updates
               punchpoint update [--repo owner/name] [--current x.y.z]
@@ -595,7 +595,6 @@ public static class Program
         var table = name.ToLowerInvariant() switch
         {
             "hours" => PunchPoint.Core.Reports.ReportBuilder.HoursSummary(store, period, settings, employees),
-            "approvals" => PunchPoint.Core.Reports.ReportBuilder.Unapproved(store, period, settings, employees),
             _ => PunchPoint.Core.Reports.ReportBuilder.Attendance(store, period, settings, employees),
         };
 

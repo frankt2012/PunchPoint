@@ -50,7 +50,6 @@ public sealed class SettingsScreen : ScreenBase
     private readonly CheckBox _seventhDay = Theme.Check("Enable 7th day overtime (all hours on a 7th consecutive day are overtime)");
     private readonly CheckBox _punchComment = Theme.Check("Ask for a comment when a supervisor adds a punch");
     private readonly CheckBox _roundDayTotal = Theme.Check("Round the day total instead of each punch");
-    private readonly CheckBox _requireApproval = Theme.Check("Warn before exporting a period that is not fully approved");
     private readonly CheckBox _startWithWindows = Theme.Check("Start the clock automatically when Windows starts");
     private readonly CheckBox _clockExitPassword = Theme.Check("Closing the clock needs the supervisor password");
     private readonly NumericUpDown _backupRetention = Number(1, 365, 0, 80);
@@ -290,7 +289,6 @@ public sealed class SettingsScreen : ScreenBase
         toggles.Controls.Add(_seventhDay);
         toggles.Controls.Add(_punchComment);
         toggles.Controls.Add(_roundDayTotal);
-        toggles.Controls.Add(_requireApproval);
         toggles.Controls.Add(_startWithWindows);
         stack.Add(toggles);
 
@@ -712,7 +710,6 @@ public sealed class SettingsScreen : ScreenBase
         _seventhDay.Checked = s.EnableSeventhDayOvertime;
         _punchComment.Checked = s.ShowPunchCommentDialog;
         _roundDayTotal.Checked = s.RoundDailyTotalInsteadOfPunches;
-        _requireApproval.Checked = s.RequireApprovalBeforeExport;
         _startWithWindows.Checked = IsAutoStartEnabled();
         _clockExitPassword.Checked = s.RequirePasswordToCloseClock;
         _backupRetention.Value = Math.Clamp(s.BackupRetention <= 0 ? 1 : s.BackupRetention, 1, 365);
@@ -917,7 +914,6 @@ public sealed class SettingsScreen : ScreenBase
         s.BackupMirrorFolder = _backupMirror.Text.Trim();
 
         s.ShowPunchCommentDialog = _punchComment.Checked;
-        s.RequireApprovalBeforeExport = _requireApproval.Checked;
 
         Services.Store.SaveSettings(s);
 

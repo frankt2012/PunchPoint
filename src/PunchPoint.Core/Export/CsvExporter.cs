@@ -15,8 +15,6 @@ public sealed class ExportOptions
     public bool IncludeEmployeeInfo { get; set; } = true;
     /// <summary>Write hours as decimal (8.50) instead of h:mm.</summary>
     public bool DecimalHours { get; set; } = true;
-    /// <summary>Include only approved time cards.</summary>
-    public bool ApprovedOnly { get; set; }
 }
 
 public sealed class TimeCardExportRow
@@ -25,7 +23,6 @@ public sealed class TimeCardExportRow
     public required PayPeriod Period { get; init; }
     public required TimeCardResult Result { get; init; }
     public TimeCard? Card { get; init; }
-    public bool Approved => Card?.Approved ?? false;
 
     public string FormatHours(int minutes, bool decimalHours) =>
         decimalHours
@@ -70,13 +67,12 @@ public static class CsvExporter
             var headers = new List<string>();
             if (options.IncludeEmployeeInfo)
                 headers.AddRange(new[] { "Employee Number", "Last Name", "First Name", "Badge", "PIN", "Pay Type" });
-            headers.AddRange(new[] { "Pay Period Start", "Pay Period End", "Regular", "Overtime 1", "Overtime 2", "Holiday", "Total", "Approved" });
+            headers.AddRange(new[] { "Pay Period Start", "Pay Period End", "Regular", "Overtime 1", "Overtime 2", "Holiday", "Total" });
             Line(headers.ToArray());
         }
 
         foreach (var row in rows)
         {
-            if (options.ApprovedOnly && !row.Approved) continue;
 
             var fields = new List<string>();
             if (options.IncludeEmployeeInfo)
@@ -96,7 +92,6 @@ public static class CsvExporter
             fields.Add(row.FormatHours(row.Result.OverTime2Minutes, options.DecimalHours));
             fields.Add(row.FormatHours(row.Result.HolidayMinutes, options.DecimalHours));
             fields.Add(row.FormatHours(row.Result.TotalMinutes, options.DecimalHours));
-            fields.Add(row.Approved ? "Yes" : "No");
             Line(fields.ToArray());
         }
 
@@ -116,7 +111,6 @@ public static class CsvExporter
 
         foreach (var row in rows)
         {
-            if (options.ApprovedOnly && !row.Approved) continue;
 
             foreach (var day in row.Result.Days)
             {
@@ -199,7 +193,6 @@ public static class CsvExporter
 
         foreach (var row in rows)
         {
-            if (options.ApprovedOnly && !row.Approved) continue;
 
             var fields = new List<string>();
             if (options.IncludeEmployeeInfo)

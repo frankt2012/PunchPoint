@@ -8,7 +8,7 @@ namespace PunchPoint.App.UI.Screens;
 
 /// <summary>
 /// Punch editing, modelled on the old timeQplus screen: pick an employee and a pay period,
-/// see every punch with day totals, insert/delete punches, adjust totals and approve.
+/// see every punch with day totals, insert/delete punches and adjust totals.
 /// </summary>
 public sealed class TimeCardsScreen : ScreenBase
 {
@@ -17,7 +17,6 @@ public sealed class TimeCardsScreen : ScreenBase
     private readonly DataGridView _grid = new();
     private readonly Label _totals = new() { AutoSize = true, Font = new Font(Theme.Family, 10.5f, FontStyle.Bold), ForeColor = Theme.Text };
     private readonly Label _status = new() { AutoSize = true, Font = Theme.Small, ForeColor = Theme.TextMuted };
-    private readonly Button _approve = Theme.PrimaryButton("Approve", 120);
     private readonly Button _delete = Theme.SecondaryButton("Delete", 90);
     private string _sequenceNote = "";
     private readonly Button _edit = Theme.SecondaryButton("Edit", 90);
@@ -27,7 +26,7 @@ public sealed class TimeCardsScreen : ScreenBase
     private bool _loading;
 
     public TimeCardsScreen(AppServices services)
-        : base(services, "Punch Editing", "Review and correct punches, then approve the time card")
+        : base(services, "Punch Editing", "Review and correct punches, then adjust the totals")
     {
         Actions.Controls.Add(new Label { Text = "Employee", AutoSize = true, Margin = new Padding(0, 14, 6, 0) });
         _employee.Margin = new Padding(0, 8, 10, 0);
@@ -58,13 +57,12 @@ public sealed class TimeCardsScreen : ScreenBase
         {
             Dock = DockStyle.Fill,
             ColumnCount = 1,
-            RowCount = 3,
+            RowCount = 2,
             Margin = new Padding(0),
             Padding = new Padding(0),
         };
         layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 96));
-        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 54));
 
         var gridCard = new Panel { Dock = DockStyle.Fill, BackColor = Theme.Surface, Padding = new Padding(14) };
         Theme.StyleGrid(_grid);
@@ -123,17 +121,6 @@ public sealed class TimeCardsScreen : ScreenBase
         _edit.Click += (_, _) => EditSelected();
 
         layout.Controls.Add(totalsCard, 0, 1);
-
-        var approveRow = new FlowLayoutPanel
-        {
-            Dock = DockStyle.Fill,
-            FlowDirection = FlowDirection.RightToLeft,
-            Padding = new Padding(0, 8, 0, 0),
-            Margin = new Padding(0),
-        };
-        _approve.Click += (_, _) => ToggleApproval();
-        approveRow.Controls.Add(_approve);
-        layout.Controls.Add(approveRow, 0, 2);
 
         Body.Controls.Add(layout);
 
@@ -307,10 +294,6 @@ public sealed class TimeCardsScreen : ScreenBase
             : $"{punches.Count} punches · {issues} issue(s) need attention (orange dates){note}";
         _status.ForeColor = issues == 0 ? Theme.TextMuted : Theme.Warning;
 
-        _approve.Text = card?.Approved == true ? "Approved ✓" : "Approve";
-        _approve.BackColor = card?.Approved == true ? Theme.Success : Theme.Primary;
-        _approve.ForeColor = Color.White;
-
         if (_grid.Rows.Count == 0)
             _grid.Rows.Add("", "", "", "", "", "No punches in this period");
     }
@@ -436,23 +419,6 @@ public sealed class TimeCardsScreen : ScreenBase
         card.AdjustRegularMinutes += minutes;
         Services.Store.SaveTimeCard(card);
         Services.Store.Audit("Hours adjusted", $"{employee.DisplayName} {minutes} min");
-        Services.NotifyDataChanged();
-        LoadEmployee();
-    }
-
-    private void ToggleApproval()
-    {
-        var employee = SelectedEmployee;
-        var period = SelectedPeriod;
-        if (employee is null || period is null) return;
-
-        var card = Services.Store.GetOrCreateTimeCard(employee.Id, period.Id);
-        card.Approved = !card.Approved;
-        card.ApprovedAt = card.Approved ? DateTime.Now : null;
-        card.ApprovedBy = Environment.UserName;
-        Services.Store.SaveTimeCard(card);
-        Services.Store.Audit(card.Approved ? "Time card approved" : "Approval removed",
-            $"{employee.DisplayName} {period.Label}");
         Services.NotifyDataChanged();
         LoadEmployee();
     }

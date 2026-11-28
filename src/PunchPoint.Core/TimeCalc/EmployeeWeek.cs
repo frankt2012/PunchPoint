@@ -27,7 +27,6 @@ public sealed class WeekSummary
 
     /// <summary>Minutes a supervisor added or removed with "Edit totals" for this period.</summary>
     public int AdjustmentMinutes { get; set; }
-    public bool Approved { get; set; }
     public int IssueCount { get; set; }
 
     /// <summary>True when there is nothing to show yet (a fresh period, or no punches at all).</summary>
@@ -66,7 +65,6 @@ public static class EmployeeWeek
             TotalMinutes = result.TotalMinutes,
             BreakMinutes = result.Days.Sum(d => d.BreakMinutes),
             AdjustmentMinutes = result.AdjustmentMinutes,
-            Approved = card?.Approved == true,
             IssueCount = result.Issues.Count,
         };
 

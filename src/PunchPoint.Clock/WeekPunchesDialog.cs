@@ -42,10 +42,9 @@ internal sealed class WeekPunchesDialog : Form
 
         var who = new Label
         {
-            Text = $"{week.Employee.FullName}   ·   {week.Period.Start:ddd MMM d} – {week.Period.End:ddd MMM d, yyyy}" +
-                   (week.Approved ? "   ·   approved" : ""),
+            Text = $"{week.Employee.FullName}   ·   {week.Period.Start:ddd MMM d} – {week.Period.End:ddd MMM d, yyyy}",
             Font = Theme.Small,
-            ForeColor = week.Approved ? Theme.Success : Theme.TextMuted,
+            ForeColor = Theme.TextMuted,
             Dock = DockStyle.Top,
             Height = 24,
         };

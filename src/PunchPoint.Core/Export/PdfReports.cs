@@ -34,7 +34,7 @@ public static class PdfReports
             Subtitle = context.Subtitle,
         };
 
-        foreach (string column in new[] { "Employee", "Number", "Regular", "OT1", "OT2", "Holiday", "Total", "Approved" })
+        foreach (string column in new[] { "Employee", "Number", "Regular", "OT1", "OT2", "Holiday", "Total" })
             table.AddColumn(column);
 
         int reg = 0, ot1 = 0, ot2 = 0, hol = 0, all = 0;
@@ -53,12 +53,11 @@ public static class PdfReports
                 context.Hours(row.Result.OverTime1Minutes),
                 context.Hours(row.Result.OverTime2Minutes),
                 context.Hours(row.Result.HolidayMinutes),
-                context.Hours(row.Result.TotalMinutes),
-                row.Approved ? "Yes" : "");
+                context.Hours(row.Result.TotalMinutes));
         }
 
         table.AddRow("TOTAL", "", context.Hours(reg), context.Hours(ot1), context.Hours(ot2),
-            context.Hours(hol), context.Hours(all), "");
+            context.Hours(hol), context.Hours(all));
 
         return table;
     }

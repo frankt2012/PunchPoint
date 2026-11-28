@@ -14,7 +14,7 @@ and punches.
 | | |
 |---|---|
 | ![Dashboard](docs/screenshots/dashboard.png) | ![Punch Editing](docs/screenshots/punch-editing.png) |
-| **Dashboard** — who is on the clock, hours this period, punch problems, at a glance. | **Punch Editing** — one employee, one period, every punch with day totals and approval. |
+| **Dashboard** — who is on the clock, hours this period, punch problems, at a glance. | **Punch Editing** — one employee, one period, every punch with day totals. |
 | ![Reports](docs/screenshots/reports.png) | ![Settings](docs/screenshots/settings.png) |
 | **Reports** — eleven reports with period and employee filters; preview, print, PDF or CSV. | **Settings** — company rules, clock window, shifts, holidays, email, updates and backups. |
 
@@ -51,9 +51,9 @@ behaviour were written from scratch (see [NOTICE.md](NOTICE.md)).
 | Home | **Dashboard** — who is on the clock, hours this period, punch problems |
 | Employees | **Employees** — same fields (name, badge, PIN, number, shift, hire date) plus pay type |
 | Messages | **Messages** — company message and per-employee messages |
-| Setup | **Settings** — pay periods, rounding, overtime, day change, approvals, 7th-day OT |
+| Setup | **Settings** — pay periods, rounding, overtime, day change, 7th-day OT |
 | Shifts | **Settings → Shifts** — start/stop, round, grace, dock, lunch, holiday hours |
-| Punch Editing | **Punch Editing** — employee + period, every punch with day totals, insert/delete/edit, totals, approve |
+| Punch Editing | **Punch Editing** — employee + period, every punch with day totals, insert/delete/edit, totals |
 | Reports | **Reports** — ten reports with period and employee filters, preview, print, export |
 | Export | **Export** — payroll, generic ASCII, daily detail, raw punches, QuickBooks-friendly |
 | Terminal | **Import** — reads the old timeQplus database and archives |
@@ -79,7 +79,7 @@ self-contained executable with no runtime to install.
 | **Dashboard** | Who is on the clock now, hours this period, punch problems |
 | **Employees** | Profiles, PIN/badge, shift assignment, pay type and rate, active/inactive |
 | **Messages** | Company-wide and per-employee messages shown on the clock |
-| **Punch Editing** | Per-employee, per-period punches, corrections, totals, approval |
+| **Punch Editing** | Per-employee, per-period punches, corrections, totals |
 | **Punches** | Every raw clock event, editable, with audit trail |
 | **Import** | Reads timeQplus `arx_active.mdb` directly; previews before writing |
 | **Reports** | Eleven reports with preview, print, PDF and CSV export, including **Attendance** (late, early outs, absences) |
@@ -183,8 +183,7 @@ Settings (it writes a per-user Run entry pointing at `PunchPointClock.exe`).
 5. Press **Start import**. A backup is taken first, and running it twice is safe.
 
 What is imported: employees (name, PIN, badge, number, hire date, custom fields),
-all punches, shifts, pay periods, paid holidays, company overtime/rounding rules, and
-time-card approvals. See [docs/import-notes.md](docs/import-notes.md) for the details,
+all punches, shifts, pay periods, paid holidays and company overtime/rounding rules. See [docs/import-notes.md](docs/import-notes.md) for the details,
 including the one judgement call (punch direction) and how it is detected.
 
 If you only have exported text files rather than the database, they can be imported too —

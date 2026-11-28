@@ -54,7 +54,6 @@ public sealed class AppSettings
     /// <summary>Maximum continuous time on the clock before a missing OUT is assumed.</summary>
     public int MaxPunchSpanMinutes { get; set; } = 16 * 60;
 
-    public bool RequireApprovalBeforeExport { get; set; }
     public bool RoundDailyTotalInsteadOfPunches { get; set; }
 
     /// <summary>How totals are displayed: minutes (8:30) or hundredths (8.50).</summary>

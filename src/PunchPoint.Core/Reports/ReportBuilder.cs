@@ -75,8 +75,7 @@ public static class ReportBuilder
             Hours(result.OverTime1Minutes, settings.TotalsFormat),
             Hours(result.OverTime2Minutes, settings.TotalsFormat),
             Hours(result.HolidayMinutes, settings.TotalsFormat),
-            Hours(result.TotalMinutes, settings.TotalsFormat),
-            card?.Approved == true ? "APPROVED" : "");
+            Hours(result.TotalMinutes, settings.TotalsFormat));
 
         return table;
     }
@@ -90,7 +89,7 @@ public static class ReportBuilder
             Subtitle = $"{period.Start:MMM d} – {period.End:MMM d, yyyy}",
         };
 
-        foreach (string column in new[] { "Employee", "Number", "Regular", "OT1", "OT2", "Holiday", "Total", "Approved" })
+        foreach (string column in new[] { "Employee", "Number", "Regular", "OT1", "OT2", "Holiday", "Total" })
             table.AddColumn(column);
 
         int totalReg = 0, totalOt1 = 0, totalOt2 = 0, totalHol = 0, totalAll = 0;
@@ -118,8 +117,7 @@ public static class ReportBuilder
                 Hours(result.OverTime1Minutes, settings.TotalsFormat),
                 Hours(result.OverTime2Minutes, settings.TotalsFormat),
                 Hours(result.HolidayMinutes, settings.TotalsFormat),
-                Hours(result.TotalMinutes, settings.TotalsFormat),
-                card?.Approved == true ? "Yes" : "");
+                Hours(result.TotalMinutes, settings.TotalsFormat));
         }
 
         table.AddRow("TOTAL", "",
@@ -127,7 +125,7 @@ public static class ReportBuilder
             Hours(totalOt1, settings.TotalsFormat),
             Hours(totalOt2, settings.TotalsFormat),
             Hours(totalHol, settings.TotalsFormat),
-            Hours(totalAll, settings.TotalsFormat), "");
+            Hours(totalAll, settings.TotalsFormat));
 
         return table;
     }
@@ -365,7 +363,6 @@ public static class ReportBuilder
         Row("7th day overtime", s.EnableSeventhDayOvertime ? "Yes" : "No");
         Row("Day change offset", Hours(s.DayChangeOffsetMinutes, TotalsFormat.Minutes));
         Row("Maximum time on clock", Hours(s.MaxPunchSpanMinutes, TotalsFormat.Minutes));
-        Row("Require approval before export", s.RequireApprovalBeforeExport ? "Yes" : "No");
         Row("Totals format", s.TotalsFormat.ToString());
 
         return table;
@@ -408,39 +405,5 @@ public static class ReportBuilder
         return table;
     }
 
-    public static ReportTable Unapproved(Store store, PayPeriod period, AppSettings settings,
-        IReadOnlyList<Employee> employees)
-    {
-        var table = new ReportTable
-        {
-            Title = "Unapproved Time Cards",
-            Subtitle = $"{period.Start:MMM d} – {period.End:MMM d, yyyy}",
-        };
 
-        foreach (string column in new[] { "Employee", "Regular", "OT1", "OT2", "Holiday", "Total" })
-            table.AddColumn(column);
-
-        foreach (var employee in employees.OrderBy(e => e.SortName))
-        {
-            var punches = store.ListPunches(employee.Id, period.Start, period.End.AddDays(1));
-            if (punches.Count == 0) continue;
-
-            var card = store.GetTimeCard(employee.Id, period.Id);
-            if (card?.Approved == true) continue;
-
-            var shift = employee.ShiftId is int id ? store.GetShift(id) : null;
-            var result = TimeCardCalculator.Calculate(employee, shift, period, punches, settings,
-                store.ListHolidays(), card);
-
-            table.AddRow(
-                employee.SortName,
-                Hours(result.RegularMinutes, settings.TotalsFormat),
-                Hours(result.OverTime1Minutes, settings.TotalsFormat),
-                Hours(result.OverTime2Minutes, settings.TotalsFormat),
-                Hours(result.HolidayMinutes, settings.TotalsFormat),
-                Hours(result.TotalMinutes, settings.TotalsFormat));
-        }
-
-        return table;
-    }
 }

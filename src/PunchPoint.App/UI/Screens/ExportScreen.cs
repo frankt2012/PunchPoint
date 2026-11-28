@@ -7,19 +7,17 @@ namespace PunchPoint.App.UI.Screens;
 
 /// <summary>
 /// Payroll export, following the old timeQplus Export screen: choose a period, choose who to
-/// include, choose an output format, then export. Warns about unapproved time cards.
+/// include, choose an output format, then export.
 /// </summary>
 public sealed class ExportScreen : ScreenBase
 {
     private readonly ComboBox _periods = Theme.Dropdown(280);
     private readonly ComboBox _format = Theme.Dropdown(300);
     private readonly ComboBox _who = Theme.Dropdown(220);
-    private readonly CheckBox _approvedOnly = Theme.Check("Only export approved time cards");
     private readonly CheckBox _decimal = Theme.Check("Hours as decimal (8.50) instead of h:mm");
     private readonly CheckBox _quotes = Theme.Check("Put quotes around text fields");
     private readonly CheckBox _titles = Theme.Check("Include a header row");
     private readonly Label _summary = new() { AutoSize = true, Font = Theme.Body, ForeColor = Theme.TextMuted };
-    private readonly Label _warning = new() { AutoSize = true, Font = Theme.Small, ForeColor = Theme.Warning };
 
     private List<PayPeriod> _periodsLoaded = new();
     private List<Employee> _employees = new();
@@ -30,10 +28,6 @@ public sealed class ExportScreen : ScreenBase
         var export = Theme.PrimaryButton("Export…", 120);
         export.Click += (_, _) => RunExport();
         Actions.Controls.Add(export);
-
-        var check = Theme.SecondaryButton("Check approvals", 170);
-        check.Click += (_, _) => ShowApprovals();
-        Actions.Controls.Add(check);
 
         var stack = new StackPanel(14);
         Body.Controls.Add(stack);
@@ -67,7 +61,6 @@ public sealed class ExportScreen : ScreenBase
 
         form.Add(Section("Options"));
         var options = new FlowLayoutPanel { FlowDirection = FlowDirection.TopDown, AutoSize = true, WrapContents = false };
-        options.Controls.Add(_approvedOnly);
         options.Controls.Add(_decimal);
         options.Controls.Add(_quotes);
         options.Controls.Add(_titles);
@@ -77,7 +70,6 @@ public sealed class ExportScreen : ScreenBase
         form.Add(options);
 
         form.Add(_summary);
-        form.Add(_warning);
 
         card.Controls.Add(form);
         stack.Add(card);
@@ -146,12 +138,7 @@ public sealed class ExportScreen : ScreenBase
         }
 
         var rows = CsvExporter.BuildRows(Services.Store, period, Services.Settings, SelectedEmployees());
-        int unapproved = rows.Count(r => !r.Approved);
-
         _summary.Text = $"{rows.Count} employees · {rows.Sum(r => r.Result.TotalMinutes) / 60.0:0.00} hours total";
-        _warning.Text = unapproved == 0
-            ? ""
-            : $"{unapproved} time card(s) in this period are not approved yet.";
     }
 
     private void RunExport()
@@ -171,16 +158,7 @@ public sealed class ExportScreen : ScreenBase
             DecimalHours = _decimal.Checked,
             QuoteFields = _quotes.Checked,
             IncludeHeader = _titles.Checked,
-            ApprovedOnly = _approvedOnly.Checked,
         };
-
-        int unapproved = rows.Count(r => !r.Approved);
-        if (unapproved > 0 && !_approvedOnly.Checked && Services.Settings.RequireApprovalBeforeExport)
-        {
-            if (!PromptDialog.Confirm(this,
-                    $"{unapproved} time card(s) are not approved. Export anyway?"))
-                return;
-        }
 
         string baseName = $"payroll-{period.Start:yyyy-MM-dd}";
         using var dialog = new SaveFileDialog
@@ -259,7 +237,6 @@ public sealed class ExportScreen : ScreenBase
 
         foreach (var row in rows)
         {
-            if (options.ApprovedOnly && !row.Approved) continue;
 
             foreach (var day in row.Result.Days.Where(d => d.TotalMinutes > 0))
             {
@@ -275,25 +252,5 @@ public sealed class ExportScreen : ScreenBase
         File.WriteAllText(path, sb.ToString(), new System.Text.UTF8Encoding(true));
     }
 
-    private void ShowApprovals()
-    {
-        var period = Period;
-        if (period is null) return;
 
-        var table = ReportBuilder.Unapproved(Services.Store, period, Services.Settings, _employees);
-        if (table.Rows.Count == 0)
-        {
-            PromptDialog.Info(this, "Every time card in this period is approved.");
-            return;
-        }
-
-        using var preview = new PrintPreviewDialog
-        {
-            Document = new TablePrintDocument(table, Services.Settings.CompanyName),
-            Width = 900,
-            Height = 700,
-            Text = "Unapproved time cards",
-        };
-        preview.ShowDialog(this);
-    }
 }
