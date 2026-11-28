@@ -595,8 +595,16 @@ public static class Program
         var table = name.ToLowerInvariant() switch
         {
             "hours" => PunchPoint.Core.Reports.ReportBuilder.HoursSummary(store, period, settings, employees),
-            _ => PunchPoint.Core.Reports.ReportBuilder.Attendance(store, period, settings, employees),
+            "attendance" => PunchPoint.Core.Reports.ReportBuilder.Attendance(store, period, settings, employees),
+            _ => null,
         };
+
+        if (table is null)
+        {
+            Console.Error.WriteLine(
+                $"Unknown report '{name}'. Use: attendance, hours, missing.");
+            return 1;
+        }
 
         Console.WriteLine($"{table.Title} — {table.Subtitle}");
         Console.WriteLine();
