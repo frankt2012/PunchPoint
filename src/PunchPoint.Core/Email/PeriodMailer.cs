@@ -1,6 +1,7 @@
 using PunchPoint.Core.Export;
 using PunchPoint.Core.Models;
 using PunchPoint.Core.Reports;
+using PunchPoint.Core.TimeCalc;
 using PunchPoint.Core.Storage;
 
 namespace PunchPoint.Core.Email;
@@ -106,14 +107,40 @@ public static class PeriodMailer
         if (!settings.EmailPeriodSummary || !EmailService.IsConfigured(settings))
             return (false, "");
 
-        var period = store.ListPayPeriods()
-            .Where(p => p.End.Date < DateTime.Today)
-            .OrderByDescending(p => p.End)
-            .FirstOrDefault();
+        // Wait until the morning after, so the email cannot race a late clock-out and is waiting
+        // when the supervisor starts work rather than arriving at 00:05.
+        if (DateTime.Now.TimeOfDay < SendFrom) return (false, "");
 
+        var period = FindDuePeriod(store, settings, DateTime.Today);
         if (period is null) return (false, "");
         if (store.WasPeriodEmailed(period.Id)) return (false, "");
 
         return SendPeriodSummary(store, period, settings);
+    }
+
+    /// <summary>Earliest time of day the summary may go out.</summary>
+    private static readonly TimeSpan SendFrom = new(5, 0, 0);
+
+    /// <summary>
+    /// The most recent period that has finished and still needs its summary, using only the
+    /// periods that match the current pay-period settings.
+    ///
+    /// A database imported from timeQplus keeps leftover periods from the old system's grid. One
+    /// of those ending a day earlier used to be picked up and emailed the morning the real
+    /// period's last day began, so that day's hours were missing from the summary. The period
+    /// pickers already ignore such leftovers; the mailer now does too.
+    /// </summary>
+    public static PayPeriod? FindDuePeriod(Store store, AppSettings settings, DateTime today)
+    {
+        var all = store.ListPayPeriods();
+        var aligned = all.Where(p => PayPeriodGenerator.IsAligned(p.Start, settings)).ToList();
+
+        // If nothing is aligned yet (a fresh database before any period exists), use everything.
+        var candidates = aligned.Count > 0 ? aligned : all;
+
+        return candidates
+            .Where(p => p.End.Date < today.Date)
+            .OrderByDescending(p => p.End)
+            .FirstOrDefault();
     }
 }

@@ -3,6 +3,21 @@
 What changed in each release, in plain language. Update checks read the newest **published**
 release, so a version stays a draft here until it has been tested on Windows.
 
+## 1.6.11 — 2026-12-01
+
+**The end-of-period email now waits until the period has actually finished.**
+
+- The summary goes out the **day after the last day** of the pay period — Wednesday morning for a
+  Wednesday-to-Tuesday week — and not before **5 AM**, so it is waiting when you start work
+  instead of arriving just after midnight.
+- **Fixed:** a database imported from timeQplus keeps the old system's spare period grids. One of
+  those, ending a day earlier, was being picked as "the latest finished period" and emailed on
+  the Tuesday that was still being worked, so the last day's hours were missing from the summary.
+  The mailer now only considers periods that match your current pay-period settings, exactly as
+  the period drop-downs already did.
+- If a stale summary did go out, the real period is still emailed when it finishes; the sent log
+  is kept per period, so nothing is sent twice.
+
 ## 1.6.10 — 2026-11-28
 
 **The time-card approval step is gone.**
