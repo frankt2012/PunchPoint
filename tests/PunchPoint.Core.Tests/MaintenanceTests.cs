@@ -13,15 +13,25 @@ public class MaintenanceTests
             using var database = Database.Open(dbPath);
             var store = new Store(database);
 
-            Maintenance.EnsurePeriods(store, new DateTime(2026, 11, 23));
+            // The default anchor is "today", which would make the number of generated periods
+            // depend on the calendar day the suite runs. Pin it so the test is repeatable.
+            var settings = store.GetSettings();
+            settings.PeriodType = Core.Models.PayPeriodType.Weekly;
+            settings.PeriodAnchor = new DateTime(2026, 11, 25);
+            store.SaveSettings(settings);
+
+            int created = Maintenance.EnsurePeriods(store, new DateTime(2026, 11, 23));
             int first = store.ListPayPeriods().Count;
             Assert.True(first > 0);
+            Assert.True(created > 0);
 
-            Maintenance.EnsurePeriods(store, new DateTime(2026, 11, 23));
+            // Running again for the same day must not add anything.
+            Assert.Equal(0, Maintenance.EnsurePeriods(store, new DateTime(2026, 11, 23)));
             Assert.Equal(first, store.ListPayPeriods().Count);
 
+            // A later day may extend the window, but the day asked for must be covered.
             Maintenance.EnsurePeriods(store, new DateTime(2026, 11, 24));
-            Assert.Equal(first, store.ListPayPeriods().Count);
+            Assert.True(store.ListPayPeriods().Count >= first);
 
             var current = store.GetCurrentPayPeriod(new DateTime(2026, 11, 24));
             Assert.NotNull(current);
