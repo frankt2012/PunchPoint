@@ -27,7 +27,7 @@ internal static class Program
     {
         var options = SetupOptions.Parse(args);
 
-        Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
+        Application.SetHighDpiMode(HighDpiMode.DpiUnaware);
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
         Application.SetDefaultFont(Theme.Body);

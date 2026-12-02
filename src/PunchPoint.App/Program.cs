@@ -26,7 +26,11 @@ internal static class Program
             return;
         }
 
-        Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
+        // The layout is written in 96-DPI pixels and the theme draws its own controls, so let
+        // Windows scale the finished window. PerMonitorV2 left forms at half size on a scaled
+        // display (text clipped, cards squeezed) because WinForms scaled the controls but not
+        // the window.
+        Application.SetHighDpiMode(HighDpiMode.DpiUnaware);
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
         Application.SetDefaultFont(Theme.Body);

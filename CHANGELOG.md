@@ -3,6 +3,19 @@
 What changed in each release, in plain language. Update checks read the newest **published**
 release, so a version stays a draft here until it has been tested on Windows.
 
+## 1.6.12 — 2026-12-01
+
+**The windows no longer fall apart when Windows display scaling is above 100%.**
+
+- On a scaled display (125%, 150%, 200%) the management app and the clock were drawing their
+  96-DPI layout into a window that WinForms had left at 100% size, so text was clipped and the
+  cards looked squeezed. Both programs now let Windows scale the finished window, which keeps
+  the layout exactly as designed — slightly softer text, but everything in the right place.
+- The setup program does the same.
+- Practical note: the management window is about 1360 × 880, so it needs a desktop of at least
+  that size. At 200% scaling that means a 4K screen; at 350% the desktop is only ~1100 × 600 and
+  the window will not fit, so 200% is the sensible setting on a 4K display.
+
 ## 1.6.11 — 2026-12-01
 
 **The end-of-period email now waits until the period has actually finished.**

@@ -7,7 +7,11 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use url::Url;
 use uuid::Uuid;
 
-pub const CONFIG_VERSION: u32 = 1;
+pub const CONFIG_VERSION: u32 = 3;
+
+fn default_true() -> bool {
+    true
+}
 
 /// Safari's public macOS user agent. WKWebView's stock agent omits the
 /// `Version/... Safari/...` tokens, which several sites use to detect an
@@ -36,6 +40,49 @@ pub enum UaPreset {
     Custom,
 }
 
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum IconMode {
+    /// Fetch `<origin>/favicon.ico` automatically.
+    #[default]
+    Auto,
+    /// Download a user-supplied image URL.
+    Url,
+    /// A local PNG/SVG/ICNS selected through the shell.
+    File,
+}
+
+/// How a service is allowed to check for notifications while it is inactive.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum NotificationPolicy {
+    /// Keep the webview loaded and let WebKit run it while hidden.
+    Live,
+    /// Hibernate, then wake for a short poll window on an interval.
+    Periodic,
+    /// Hibernate until the user clicks it. No checks while asleep.
+    #[default]
+    Manual,
+}
+
+impl NotificationPolicy {
+    pub fn is_live(self) -> bool {
+        self == Self::Live
+    }
+
+    pub fn is_periodic(self) -> bool {
+        self == Self::Periodic
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Live => "live",
+            Self::Periodic => "periodic",
+            Self::Manual => "manual",
+        }
+    }
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct Service {
@@ -50,6 +97,27 @@ pub struct Service {
     /// local storage are isolated, and so logins survive restarts.
     #[serde(default)]
     pub profile_id: String,
+    /// Mute excludes a service from the aggregated Dock badge. It is also the
+    /// hook for native notification muting in a later stage.
+    #[serde(default)]
+    pub muted: bool,
+    #[serde(default)]
+    pub icon_mode: IconMode,
+    /// Image URL or original filename, depending on `icon_mode`.
+    #[serde(default)]
+    pub icon_value: String,
+    /// Allow automatic (idle/LRU/background) hibernation.
+    #[serde(default = "default_true")]
+    pub hibernate_enabled: bool,
+    /// Strong pin: never auto-hibernate except under critical memory pressure.
+    #[serde(default)]
+    pub keep_loaded: bool,
+    /// Last successful top-level URL, used when waking.
+    #[serde(default)]
+    pub last_url: String,
+    /// Notification/wake behavior while this service is inactive.
+    #[serde(default)]
+    pub notification_policy: NotificationPolicy,
 }
 
 impl Service {
@@ -80,6 +148,24 @@ impl Service {
             .ok()
             .map(|uuid| *uuid.as_bytes())
     }
+
+    /// Prefer the last successful URL, but only if it is a safe web URL.
+    pub fn wake_url(&self) -> &str {
+        if let Ok(parsed) = Url::parse(&self.last_url) {
+            if matches!(parsed.scheme(), "http" | "https")
+                && parsed.host_str().map(str::is_empty) == Some(false)
+            {
+                return self.last_url.as_str();
+            }
+        }
+        self.url.as_str()
+    }
+
+    /// Active services are always allowed to run; this only answers whether
+    /// background/idle eviction is allowed for an inactive service.
+    pub fn can_hibernate(&self, media_playing: bool) -> bool {
+        self.hibernate_enabled && !self.keep_loaded && !media_playing
+    }
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -100,11 +186,64 @@ impl Default for UiState {
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(rename_all = "camelCase", default)]
+pub struct Settings {
+    /// Hibernate services that have not been active for `idle_seconds`.
+    pub auto_hibernate: bool,
+    /// Idle timeout in seconds. Presets: 10, 30, 60, 300, 600, 1800, 3600.
+    pub idle_seconds: u64,
+    /// Migration shim for the Stage 2 key. Never serialized after normalize.
+    #[serde(
+        default,
+        rename = "idleMinutes",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub idle_minutes_legacy: Option<u32>,
+    /// Mark non-active services asleep at launch (they are not preloaded).
+    pub hibernate_on_startup: bool,
+    /// Unload services after the app has been in the background.
+    pub suspend_in_background: bool,
+    /// Aggregate unread counts onto the macOS Dock icon.
+    pub show_dock_badge: bool,
+    /// Maximum inactive webviews kept alongside the active one.
+    pub max_loaded_inactive: u32,
+    pub memory_guard_enabled: bool,
+    /// Allow the memory guard to hibernate the active service at <4% free.
+    pub hibernate_active_under_pressure: bool,
+    /// Periodic policy: how often a sleeping service is checked.
+    pub periodic_interval_seconds: u64,
+    /// Periodic policy: how long the temporary poll view stays alive.
+    pub periodic_window_seconds: u64,
+    /// Random-ish per-service staggering for periodic checks.
+    pub periodic_jitter_seconds: u64,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            auto_hibernate: true,
+            idle_seconds: 1800,
+            idle_minutes_legacy: None,
+            hibernate_on_startup: true,
+            suspend_in_background: false,
+            show_dock_badge: true,
+            max_loaded_inactive: 2,
+            memory_guard_enabled: true,
+            hibernate_active_under_pressure: false,
+            periodic_interval_seconds: 600,
+            periodic_window_seconds: 45,
+            periodic_jitter_seconds: 120,
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(rename_all = "camelCase", default)]
 pub struct Config {
     pub version: u32,
     pub services: Vec<Service>,
     pub active_service_id: Option<String>,
     pub ui: UiState,
+    pub settings: Settings,
 }
 
 impl Default for Config {
@@ -114,6 +253,7 @@ impl Default for Config {
             services: Vec::new(),
             active_service_id: None,
             ui: UiState::default(),
+            settings: Settings::default(),
         }
     }
 }
@@ -128,6 +268,12 @@ pub struct ServiceInput {
     pub ua_preset: UaPreset,
     #[serde(default)]
     pub custom_user_agent: String,
+    #[serde(default = "default_true")]
+    pub hibernate_enabled: bool,
+    #[serde(default)]
+    pub keep_loaded: bool,
+    #[serde(default)]
+    pub notification_policy: NotificationPolicy,
 }
 
 pub struct ConfigStore {
@@ -199,6 +345,11 @@ pub fn validate_service(
     let url = normalize_url(&input.url)?;
     let custom_user_agent = sanitize_user_agent(&input.custom_user_agent);
 
+    let last_url = existing
+        .filter(|old| old.url == url)
+        .map(|old| old.last_url.clone())
+        .unwrap_or_default();
+
     if input.ua_preset == UaPreset::Custom && custom_user_agent.is_empty() {
         return Err("Paste a custom User-Agent or pick a preset.".into());
     }
@@ -222,6 +373,17 @@ pub fn validate_service(
         ua_preset: input.ua_preset,
         custom_user_agent,
         profile_id,
+        muted: existing.map(|service| service.muted).unwrap_or(false),
+        icon_mode: existing
+            .map(|service| service.icon_mode)
+            .unwrap_or_default(),
+        icon_value: existing
+            .map(|service| service.icon_value.clone())
+            .unwrap_or_default(),
+        hibernate_enabled: input.hibernate_enabled,
+        keep_loaded: input.keep_loaded,
+        last_url,
+        notification_policy: input.notification_policy,
     })
 }
 
@@ -271,6 +433,19 @@ fn normalize(config: &mut Config) {
     }
     config.ui.sidebar_width = config.ui.sidebar_width.clamp(200.0, 360.0);
 
+    if let Some(minutes) = config.settings.idle_minutes_legacy.take() {
+        if config.settings.idle_seconds == Settings::default().idle_seconds {
+            config.settings.idle_seconds = (minutes as u64).saturating_mul(60);
+        }
+    }
+    config.settings.idle_seconds = config.settings.idle_seconds.clamp(10, 3600);
+    config.settings.max_loaded_inactive = config.settings.max_loaded_inactive.min(8);
+    config.settings.periodic_interval_seconds =
+        config.settings.periodic_interval_seconds.clamp(60, 3600);
+    config.settings.periodic_window_seconds =
+        config.settings.periodic_window_seconds.clamp(10, 120);
+    config.settings.periodic_jitter_seconds = config.settings.periodic_jitter_seconds.min(600);
+
     let mut seen = HashSet::new();
     for service in &mut config.services {
         if Uuid::parse_str(&service.id).is_err() || !seen.insert(service.id.clone()) {
@@ -298,6 +473,20 @@ fn normalize(config: &mut Config) {
         }
 
         service.custom_user_agent = sanitize_user_agent(&service.custom_user_agent);
+        service.icon_value = service.icon_value.trim().to_string();
+        if service.icon_mode == IconMode::Url && service.icon_value.is_empty() {
+            service.icon_mode = IconMode::Auto;
+        }
+        service.last_url = service.last_url.trim().to_string();
+        if let Ok(parsed) = Url::parse(&service.last_url) {
+            if !matches!(parsed.scheme(), "http" | "https")
+                || parsed.host_str().map(str::is_empty).unwrap_or(true)
+            {
+                service.last_url.clear();
+            }
+        } else {
+            service.last_url.clear();
+        }
     }
 
     let active_exists = config

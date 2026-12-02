@@ -30,6 +30,7 @@
           "y": 19
         },
         "backgroundColor": "#0b0d12",
+        "acceptFirstMouse": true,
         "visible": true
       }
     ],
