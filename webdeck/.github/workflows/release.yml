@@ -1,0 +1,226 @@
+# Kestrel release workflow.
+#
+# Builds a universal macOS release and a Windows x64 NSIS installer, then
+# uploads the installers, updater artifacts, latest.json, and combined
+# SHA256SUMS.txt to a draft GitHub Release. The jobs run serially so the
+# updater manifest is merged without races.
+#
+# - If APPLE_CERTIFICATE is present, the app is Developer ID signed and
+#   notarized.
+# - If it is absent, the app is built ad-hoc signed (unsigned) so free releases
+#   still work; users keep the documented Gatekeeper workaround.
+#
+# Updater signing is always required so auto-updates can be verified.
+# It runs for v* tags and can also be started manually.
+
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to create or update (for example v0.1.1)"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  macos:
+    runs-on: macos-latest
+    env:
+      # Evaluate once so the optional Apple steps share the same decision.
+      HAS_APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE != '' }}
+      HAS_UPDATER_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY != '' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Check updater signing key
+        if: env.HAS_UPDATER_KEY != 'true'
+        run: |
+          echo "::error::Add the TAURI_SIGNING_PRIVATE_KEY and TAURI_SIGNING_PRIVATE_KEY_PASSWORD repository secrets before releasing."
+          exit 1
+
+      - name: Release mode
+        run: |
+          if [ "$HAS_APPLE_CERTIFICATE" = "true" ]; then
+            echo "Apple certificate found: building a signed and notarized release."
+          else
+            echo "No Apple certificate: building an unsigned (ad-hoc) release."
+          fi
+
+      - name: Import Developer ID certificate
+        if: env.HAS_APPLE_CERTIFICATE == 'true'
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          KEYCHAIN_PASSWORD: ${{ secrets.KEYCHAIN_PASSWORD }}
+        run: |
+          set -euo pipefail
+          echo "$APPLE_CERTIFICATE" | base64 --decode > /tmp/kestrel.p12
+          security create-keychain -p "$KEYCHAIN_PASSWORD" build.keychain
+          security default-keychain -s build.keychain
+          security list-keychains -d user -s build.keychain
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" build.keychain
+          security import /tmp/kestrel.p12 -k build.keychain \
+            -P "$APPLE_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple:,codesign: \
+            -s -k "$KEYCHAIN_PASSWORD" build.keychain
+
+      - name: Build signed, notarized, updater-enabled release
+        if: env.HAS_APPLE_CERTIFICATE == 'true'
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        with:
+          projectPath: .
+          tagName: ${{ github.event.inputs.tag || github.ref_name }}
+          releaseName: "Kestrel ${{ github.event.inputs.tag || github.ref_name }}"
+          releaseBody: "Kestrel ${{ github.event.inputs.tag || github.ref_name }}. See the assets below for the macOS DMG, Windows installer, updater files, and checksums."
+          releaseDraft: true
+          prerelease: false
+          tauriScript: npm run tauri
+          args: --target universal-apple-darwin --config src-tauri/tauri.release.conf.json
+          includeUpdaterJson: true
+
+      - name: Build unsigned, updater-enabled release
+        if: env.HAS_APPLE_CERTIFICATE != 'true'
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        with:
+          projectPath: .
+          tagName: ${{ github.event.inputs.tag || github.ref_name }}
+          releaseName: "Kestrel ${{ github.event.inputs.tag || github.ref_name }}"
+          releaseBody: "Kestrel ${{ github.event.inputs.tag || github.ref_name }}. See the assets below for the macOS DMG, Windows installer, updater files, and checksums."
+          releaseDraft: true
+          prerelease: false
+          tauriScript: npm run tauri
+          args: --target universal-apple-darwin --config src-tauri/tauri.release.conf.json
+          includeUpdaterJson: true
+
+      - name: Compute macOS checksums
+        run: |
+          set -euo pipefail
+          BUNDLE=target/universal-apple-darwin/release/bundle
+          cd "$BUNDLE"
+          dmg_hash=$(shasum -a 256 dmg/*.dmg | awk '{print $1}')
+          dmg_name=$(basename dmg/*.dmg)
+          tar_hash=$(shasum -a 256 macos/*.app.tar.gz | awk '{print $1}')
+          {
+            printf '%s  %s\n' "$dmg_hash" "$dmg_name"
+            printf '%s  %s\n' "$tar_hash" "Kestrel_universal.app.tar.gz"
+          } > SHA256SUMS.macos.txt
+
+      - name: Upload macOS checksums artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: macos-checksums
+          path: target/universal-apple-darwin/release/bundle/SHA256SUMS.macos.txt
+
+  windows:
+    needs: macos
+    runs-on: windows-latest
+    env:
+      HAS_UPDATER_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY != '' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Check updater signing key
+        if: env.HAS_UPDATER_KEY != 'true'
+        run: |
+          echo "::error::Add the TAURI_SIGNING_PRIVATE_KEY and TAURI_SIGNING_PRIVATE_KEY_PASSWORD repository secrets before releasing."
+          exit 1
+
+      - name: Build Windows NSIS release
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        with:
+          projectPath: .
+          tagName: ${{ github.event.inputs.tag || github.ref_name }}
+          releaseName: "Kestrel ${{ github.event.inputs.tag || github.ref_name }}"
+          releaseBody: "Kestrel ${{ github.event.inputs.tag || github.ref_name }}. See the assets below for the macOS DMG, Windows installer, updater files, and checksums."
+          releaseDraft: true
+          prerelease: false
+          tauriScript: npm run tauri
+          args: --config src-tauri/tauri.release.conf.json
+          includeUpdaterJson: true
+          updaterJsonPreferNsis: true
+
+      - name: Compute Windows checksums
+        shell: pwsh
+        run: |
+          $bundle = 'target/release/bundle/nsis'
+          $lines = Get-ChildItem -Path $bundle -File |
+            Where-Object { $_.Extension -in '.exe', '.zip' } |
+            Sort-Object Name |
+            ForEach-Object {
+              '{0}  {1}' -f (Get-FileHash -Algorithm SHA256 -Path $_.FullName).Hash.ToLower(), $_.Name
+            }
+          $lines | Set-Content -Path 'target/release/bundle/SHA256SUMS.windows.txt' -Encoding ascii
+
+      - name: Upload Windows checksums artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-checksums
+          path: target/release/bundle/SHA256SUMS.windows.txt
+
+  checksums:
+    needs: [macos, windows]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: macos-checksums
+          path: artifacts/macos
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-checksums
+          path: artifacts/windows
+
+      - name: Combine and upload checksums
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.event.inputs.tag || github.ref_name }}
+        run: |
+          set -euo pipefail
+          cat artifacts/macos/SHA256SUMS.macos.txt artifacts/windows/SHA256SUMS.windows.txt > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+          gh release upload "$TAG" SHA256SUMS.txt --clobber --repo "${{ github.repository }}"

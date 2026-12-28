@@ -148,6 +148,81 @@ public sealed class PunchSequenceTests : IDisposable
     }
 
     [Fact]
+    public void A_period_repair_fixes_every_employee_but_only_where_needed()
+    {
+        var day = new DateTime(2026, 11, 24);
+
+        // Maria: broken (two INs). Clean day for the second employee.
+        var other = new Employee { FirstName = "James", LastName = "Okafor", Pin = "1002" };
+        _store.InsertEmployee(other);
+
+        Add(day.AddHours(8), PunchKind.In);
+        Add(day.AddHours(17), PunchKind.In);
+
+        _store.InsertPunch(new Punch
+        {
+            EmployeeId = other.Id,
+            Timestamp = day.AddHours(8),
+            Kind = PunchKind.In,
+            Source = PunchSource.Manual,
+        });
+        _store.InsertPunch(new Punch
+        {
+            EmployeeId = other.Id,
+            Timestamp = day.AddHours(17),
+            Kind = PunchKind.Out,
+            Source = PunchSource.Manual,
+        });
+
+        var fixes = PunchSequence.NormalizePeriod(_store, day, day.AddDays(1), employeeId: null, 0);
+
+        var fix = Assert.Single(fixes);
+        Assert.Equal(_employee.Id, fix.Employee.Id);
+        Assert.Single(fix.Changes);
+
+        // Running it again finds nothing left to do.
+        Assert.Empty(PunchSequence.NormalizePeriod(_store, day, day.AddDays(1), employeeId: null, 0));
+
+        // James's day was already correct and stayed so.
+        var james = _store.ListPunches(other.Id, day, day.AddDays(1)).OrderBy(p => p.Timestamp).Select(p => p.Kind).ToList();
+        Assert.Equal(new[] { PunchKind.In, PunchKind.Out }, james);
+    }
+
+    [Fact]
+    public void A_period_repair_can_be_limited_to_one_employee()
+    {
+        var day = new DateTime(2026, 11, 24);
+        var other = new Employee { FirstName = "James", LastName = "Okafor", Pin = "1002" };
+        _store.InsertEmployee(other);
+
+        Add(day.AddHours(8), PunchKind.In);
+        Add(day.AddHours(17), PunchKind.In);
+
+        _store.InsertPunch(new Punch
+        {
+            EmployeeId = other.Id,
+            Timestamp = day.AddHours(8),
+            Kind = PunchKind.In,
+            Source = PunchSource.Manual,
+        });
+        _store.InsertPunch(new Punch
+        {
+            EmployeeId = other.Id,
+            Timestamp = day.AddHours(17),
+            Kind = PunchKind.In,
+            Source = PunchSource.Manual,
+        });
+
+        var fixes = PunchSequence.NormalizePeriod(_store, day, day.AddDays(1), other.Id, 0);
+
+        var fix = Assert.Single(fixes);
+        Assert.Equal(other.Id, fix.Employee.Id);
+
+        // Maria's day is still untouched.
+        Assert.Equal(new[] { PunchKind.In, PunchKind.In }, KindsOn(day));
+    }
+
+    [Fact]
     public void A_day_already_in_sequence_is_untouched()
     {
         var day = new DateTime(2026, 11, 24);

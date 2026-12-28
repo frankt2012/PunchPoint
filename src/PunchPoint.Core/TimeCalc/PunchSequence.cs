@@ -10,6 +10,9 @@ public sealed record PunchKindChange(int PunchId, DateTime Timestamp, PunchKind 
         $"{Timestamp:h:mm tt} {PunchSequence.Name(From)} → {PunchSequence.Name(To)}";
 }
 
+/// <summary>One employee's share of a repair run.</summary>
+public sealed record SequenceFix(Employee Employee, List<PunchKindChange> Changes);
+
 /// <summary>
 /// Keeps clock punches alternating IN, OUT, IN, OUT.
 ///
@@ -75,6 +78,48 @@ public static class PunchSequence
         }
 
         return changes;
+    }
+
+    /// <summary>
+    /// Repairs every day in [from, to) for one employee, or for all of them when
+    /// <paramref name="employeeId"/> is null. Only punches that break the IN/OUT alternation
+    /// change, so a clean period is untouched. Returns one entry per employee that had changes.
+    /// </summary>
+    public static List<SequenceFix> NormalizePeriod(Store store, DateTime from, DateTime to, int? employeeId,
+        int dayChangeOffsetMinutes, bool save = true)
+    {
+        var fixes = new List<SequenceFix>();
+
+        var employees = store.ListEmployees(includeInactive: true)
+            .Where(e => employeeId is null || e.Id == employeeId)
+            .OrderBy(e => e.SortName);
+
+        foreach (var employee in employees)
+        {
+            var punches = store.ListPunches(employee.Id, from, to)
+                .Where(p => p.Timestamp >= from && p.Timestamp < to && IsClockPunch(p.Kind))
+                .ToList();
+            if (punches.Count == 0) continue;
+
+            var changes = new List<PunchKindChange>();
+            foreach (var day in punches
+                         .GroupBy(p => TimeCardCalculator.WorkDate(p.Timestamp, dayChangeOffsetMinutes))
+                         .OrderBy(g => g.Key))
+            {
+                var (dayFrom, dayTo) = WorkDay(day.Key.AddMinutes(dayChangeOffsetMinutes), dayChangeOffsetMinutes);
+                changes.AddRange(Normalize(store, employee.Id, dayFrom, dayTo, save));
+            }
+
+            if (changes.Count > 0) fixes.Add(new SequenceFix(employee, changes));
+        }
+
+        if (save && fixes.Count > 0)
+        {
+            store.Audit("Punch sequence fixed",
+                $"{fixes.Sum(f => f.Changes.Count)} punch(es) for {fixes.Count} employee(s)");
+        }
+
+        return fixes;
     }
 
     /// <summary>The work day a punch belongs to, as [from, to).</summary>

@@ -22,6 +22,53 @@ public class UpdateCheckerTests
     }
     """;
 
+    private const string ReleaseWithDigest = """
+    {
+      "tag_name": "v1.6.0",
+      "html_url": "https://github.com/frankt2012/PunchPoint/releases/tag/v1.6.0",
+      "body": "notes",
+      "draft": false,
+      "prerelease": false,
+      "assets": [
+        {
+          "name": "PunchPoint-Setup-1.6.0.exe",
+          "browser_download_url": "https://github.com/frankt2012/PunchPoint/releases/download/v1.6.0/PunchPoint-Setup-1.6.0.exe",
+          "size": 100,
+          "digest": "sha256:abc123"
+        }
+      ]
+    }
+    """;
+
+    [Fact]
+    public void Keeps_the_asset_digest_for_verification()
+    {
+        var info = UpdateChecker.Parse(ReleaseWithDigest, new Version(1, 5, 0));
+
+        Assert.NotNull(info);
+        Assert.Equal("sha256:abc123", info!.Installer!.Digest);
+    }
+
+    [Fact]
+    public void Downloads_match_their_sha256_digest()
+    {
+        string file = Path.GetTempFileName();
+        try
+        {
+            File.WriteAllText(file, "punchpoint installer");
+            string hash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(file)));
+
+            Assert.True(UpdateDownloader.MatchesDigest(file, "sha256:" + hash.ToLowerInvariant()));
+            Assert.False(UpdateDownloader.MatchesDigest(file, "sha256:" + new string('0', 64)));
+            // Unknown algorithms are not checked (nothing to compare against).
+            Assert.True(UpdateDownloader.MatchesDigest(file, "md5:whatever"));
+        }
+        finally
+        {
+            File.Delete(file);
+        }
+    }
+
     [Fact]
     public void Parses_tags()
     {

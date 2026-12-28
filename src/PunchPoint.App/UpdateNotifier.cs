@@ -11,8 +11,18 @@ namespace PunchPoint.App;
 /// </summary>
 internal static class UpdateNotifier
 {
+    private static Version? _versionOverride;
+
+    /// <summary>Diagnostics only: lets a technician see what an older version would be offered.</summary>
+    public static void SetCurrentVersionOverride(Version? version) => _versionOverride = version;
+
+    /// <summary>Written before an in-app update so the new version can reopen the clock.</summary>
+    public static string ClockRestartMarker => Path.Combine(Path.GetTempPath(), "punchpoint-restart-clock.flag");
+
     public static Version CurrentVersion()
     {
+        if (_versionOverride is not null) return _versionOverride;
+
         var version = typeof(UpdateNotifier).Assembly.GetName().Version ?? new Version(0, 0, 0);
         return new Version(version.Major, Math.Max(0, version.Minor), Math.Max(0, version.Build));
     }

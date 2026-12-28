@@ -768,9 +768,10 @@ public static class Program
         var store = new Store(database);
         var settings = store.GetSettings();
 
-        var employees = store.ListEmployees(includeInactive: true);
+        int? employeeId = null;
         if (employeeFilter is not null)
         {
+            var employees = store.ListEmployees(includeInactive: true);
             var match = employees.FirstOrDefault(e => e.Pin == employeeFilter) ??
                         employees.FirstOrDefault(e => e.Id.ToString() == employeeFilter);
             if (match is null)
@@ -778,36 +779,21 @@ public static class Program
                 Console.Error.WriteLine($"No employee with PIN or id '{employeeFilter}'.");
                 return 1;
             }
-            employees = new List<Employee> { match };
+            employeeId = match.Id;
         }
 
         DateTime start = from ?? DateTime.Today.AddDays(-90);
         DateTime end = (to ?? DateTime.Today).Date.AddDays(1);
 
+        var fixes = PunchSequence.NormalizePeriod(store, start, end, employeeId,
+            settings.DayChangeOffsetMinutes, save: apply);
+
         int total = 0;
-        foreach (var employee in employees)
+        foreach (var fix in fixes)
         {
-            var punches = store
-                .ListPunches(employee.Id, start, end)
-                .Where(p => PunchSequence.IsClockPunch(p.Kind))
-                .ToList();
-            if (punches.Count == 0) continue;
-
-            var changes = new List<PunchKindChange>();
-            foreach (var day in punches
-                         .GroupBy(p => TimeCardCalculator.WorkDate(p.Timestamp, settings.DayChangeOffsetMinutes))
-                         .OrderBy(g => g.Key))
-            {
-                var (dayFrom, dayTo) = PunchSequence.WorkDay(
-                    day.Key.AddMinutes(settings.DayChangeOffsetMinutes), settings.DayChangeOffsetMinutes);
-                changes.AddRange(PunchSequence.Normalize(store, employee.Id, dayFrom, dayTo, save: apply));
-            }
-
-            if (changes.Count == 0) continue;
-            total += changes.Count;
-
-            Console.WriteLine($"{employee.SortName} (PIN {employee.Pin}): {changes.Count} punch(es) out of sequence");
-            foreach (var change in changes)
+            total += fix.Changes.Count;
+            Console.WriteLine($"{fix.Employee.SortName} (PIN {fix.Employee.Pin}): {fix.Changes.Count} punch(es) out of sequence");
+            foreach (var change in fix.Changes)
                 Console.WriteLine($"  {change.Timestamp:ddd yyyy-MM-dd}  {change.Describe()}");
         }
 
@@ -821,7 +807,6 @@ public static class Program
             ? $"Re-typed {total} punch(es)."
             : $"Would re-type {total} punch(es). Run again with --apply to write the changes.");
 
-        if (apply) store.Audit("Punch sequence fixed (command line)", $"{total} punch(es)");
         return 0;
     }
 

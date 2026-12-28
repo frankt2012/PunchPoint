@@ -158,7 +158,7 @@ fn refresh_memory(app: &AppHandle) -> (Level, f64) {
     let mut system = match System::new() {
         Ok(system) => system,
         Err(error) => {
-            eprintln!("webdeck: memory information unavailable: {error}");
+            eprintln!("kestrel: memory information unavailable: {error}");
             return (Level::Normal, 100.0);
         }
     };
@@ -427,7 +427,7 @@ fn persist_last_urls(app: &AppHandle) {
     }
     if changed {
         if let Err(error) = store.save() {
-            eprintln!("webdeck: could not persist last URLs: {error}");
+            eprintln!("kestrel: could not persist last URLs: {error}");
         }
     }
 }

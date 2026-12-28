@@ -12,7 +12,7 @@ public enum UpdateStatus
     Failed,
 }
 
-public sealed record UpdateAsset(string Name, string Url, long Size);
+public sealed record UpdateAsset(string Name, string Url, long Size, string? Digest = null);
 
 public sealed record UpdateInfo(
     Version Version,
@@ -121,8 +121,11 @@ public static class UpdateChecker
                     string name = asset.TryGetProperty("name", out var n) ? n.GetString() ?? "" : "";
                     string link = asset.TryGetProperty("browser_download_url", out var d) ? d.GetString() ?? "" : "";
                     long size = asset.TryGetProperty("size", out var s) && s.TryGetInt64(out long bytes) ? bytes : 0;
+                    string? digest = asset.TryGetProperty("digest", out var dg) && dg.ValueKind == JsonValueKind.String
+                        ? dg.GetString()
+                        : null;
                     if (name.Length > 0 && link.Length > 0)
-                        assets.Add(new UpdateAsset(name, link, size));
+                        assets.Add(new UpdateAsset(name, link, size, digest));
                 }
             }
 

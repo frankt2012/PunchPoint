@@ -3,7 +3,7 @@
 Reviewed source: `ferdium/ferdium-app` at `7.2.4-nightly.5` (shallow clone).
 The goal is not to copy Ferdium's Electron architecture — it is exactly what
 makes it a memory hog. The goal is to borrow its **product ideas** and go
-further on memory, using WebDeck's native WKWebView lifecycle.
+further on memory, using Kestrel's native WKWebView lifecycle.
 
 ## TL;DR
 
@@ -12,7 +12,7 @@ hibernation is opt-in per service, it keeps every non-hibernated Electron
 renderer alive, and it auto-wakes sleeping services on a timer, causing repeat
 memory spikes.
 
-WebDeck already unloads services more aggressively than Ferdium. Stage 3 should
+Kestrel already unloads services more aggressively than Ferdium. Stage 3 should
 turn that into a **memory governor**:
 
 1. Per-service hibernation policy (hibernate enabled, keep loaded, media guard).
@@ -94,7 +94,7 @@ spike. It is one reason the app feels heavy even with hibernation enabled.
 
 ---
 
-## What WebDeck already does better
+## What Kestrel already does better
 
 - Native **WKWebView** instead of Chromium; lower baseline and better macOS
   integration.
@@ -226,7 +226,7 @@ Borrow Ferdium's presets and make them easy:
 A destroyed WKWebView cannot receive **anything**: no WebSocket message, no
 `Notification`, no title change. This is unavoidable. These web apps
 (WhatsApp, Slack, Discord, Gmail, Google Messages) use live WebSockets or
-page JavaScript, not OS push that WebDeck can subscribe to. There is no generic
+page JavaScript, not OS push that Kestrel can subscribe to. There is no generic
 "notification endpoint" to poll outside the page.
 
 So each service needs a **notification policy**, chosen per service:
@@ -239,7 +239,7 @@ So each service needs a **notification policy**, chosen per service:
 
 This is more precise than Ferdium's global auto-wake. Ferdium effectively runs
 the **Periodic** policy for every hibernated service with `isWakeUpEnabled`;
-WebDeck should let the user choose it per service and stagger it so only one
+Kestrel should let the user choose it per service and stagger it so only one
 service wakes at a time.
 
 ### Hidden webviews are not automatically "awake"
@@ -269,7 +269,7 @@ until the service is activated; Stage 3 fixes that explicitly.
 
 ### Platform limits
 
-- If the Mac sleeps or WebDeck is quit, no embedded webview can run. True
+- If the Mac sleeps or Kestrel is quit, no embedded webview can run. True
   background delivery while the app is closed would require a server + APNs
   (or per-service native API integrations), which is out of scope for a local
   wrapper. Ferdium has the same limit.
@@ -278,7 +278,7 @@ until the service is activated; Stage 3 fixes that explicitly.
   it is supposed to receive notifications; this is a native option we can add
   later.
 - Even a Live webview depends on the service's own notification code. Some
-  services only notify when their tab is visible or focused; WebDeck can try
+  services only notify when their tab is visible or focused; Kestrel can try
   to keep the page visible in the WebKit sense, but the service may still
   suppress notifications. That is service-specific.
 
@@ -334,7 +334,7 @@ because recipes inject service-specific hooks.
 
 - Use `tauri-plugin-notification` / macOS `UNUserNotificationCenter`.
 - Intercept `window.Notification` in service pages and route to Rust.
-- Clicking a notification should focus WebDeck and activate the service.
+- Clicking a notification should focus Kestrel and activate the service.
 - This requires a carefully scoped bridge. Options:
   - A custom `WKScriptMessageHandler` (native, no Tauri IPC exposure).
   - A narrow Tauri command allowed only for `svc-*` webviews, with a strict
@@ -462,28 +462,185 @@ metric.
 **Acceptance:** a 20-service setup can switch contexts without all services
 loaded; quick switch opens/wakes in under a second (from cache/profile).
 
-### Stage 3.3 — Notifications and service controls
+**Implemented in Stage 3.2 (quick switch + notification/badge bridge):**
 
-- Native notifications with click-to-focus.
-- Per-service notification/mute, global/scheduled DND.
-- Badge source API with direct/indirect counts; title observer fallback.
-- Custom CSS/JS, zoom, spellcheck, proxy, downloads, session clear, retry/offline.
+- `⌘K` opens a modal palette from the native View menu or the shell. It ranks
+  services by fuzzy match over name and host, starts with the persisted recents
+  order list, and shows unread count/dot, active/awake/sleeping/idle state, and
+  the service's notification policy. Enter activates; arrows navigate; Escape
+  closes.
+- Selection uses the existing `activate_service` path, so it wakes hibernated
+  services through the Stage 3.1 LRU/capacity eviction instead of creating an
+  unbounded second activation path.
+- Native notifications are emitted from Rust when a **loaded** service's unread
+  count increases or a new dot appears. The unread poller is the only source;
+  remote pages never receive notification commands. The macOS notification
+  click handler carries only a `serviceId` in the notification payload, brings
+  Kestrel forward, and switches to that service.
+- Per-service `muted` suppresses notifications (and the Dock aggregate), and a
+  daily scheduled DND window suppresses native notifications while badges keep
+  updating. DND supports overnight ranges.
+- Badge sources: the existing title parser remains the fallback. A per-service
+  CSS selector (text/`data-count`, non-numeric = dot) or a user-supplied
+  page-context script returning `{count, dot}` can override it. Both run only
+  inside the service page, with no Tauri IPC or app state; saving either
+  reloads that service so the new initializer applies.
+- Notifications require the service view to be loaded. Live views are polled
+  continuously; Periodic views are polled during their existing single poll
+  window; Manual views only while active/loaded. No service is woken just to
+  produce a notification, avoiding mass wake storms.
+- External links are handled by a per-frame click interceptor plus a scoped
+  sentinel. The interceptor catches anchors in Gmail's email iframe and pages
+  that use `target=_blank`/`window.open`, unwraps Google's
+  `google.com/url?q=…`, and navigates to a sentinel. The native policy opens
+  only sentinel targets in the system browser; arbitrary off-origin
+  navigations remain embedded so challenge iframes such as reCAPTCHA and
+  Cloudflare do not launch a browser. Internal/auth popups are allowed as
+  managed Tauri WebKit windows using the caller's configuration, which shares
+  the service profile and lets OAuth flows complete and post back. The popup
+  closes itself after the callback returns to the service (or a blank callback
+  page), so no white orphan window remains. Unrelated popups still go to the
+  system browser. A per-service `openLinksExternally`
+  toggle preserves embedded flows if needed.
+- The active service keeps its sidebar badge, and all non-muted services
+  (including the focused active service) contribute to the Dock and tray
+  badges. Native notification banners remain suppressed for the active service
+  while the window is focused.
+- An optional full-bleed mode hides Kestrel's own top bar and expands the
+  service view under the traffic lights; the macOS menu bar is unaffected and
+  the window remains draggable from the sidebar's top strip.
+- Dot-only title badges are opt-in per service (`showDotBadge`, default off),
+  except new Discord services where they are enabled automatically; upgrading
+  older configs enables it once for existing Discord services. Some other
+  services keep a leading dot in the title after everything is read; numeric
+  counts remain the reliable badge source, and native notifications do not
+  depend on the dot-badge display setting.
 
-**Acceptance:** Slack/Discord/WhatsApp notifications appear natively and focus
-the right service; badges reflect direct vs channel activity where available.
+**Additional catalog:** the Add Service dialog now exposes a searchable
+quick-add catalog generated from Ferdium's 441 MIT-licensed recipes. Entries
+with a concrete service URL prefill name/URL/UA; team- or server-specific
+recipes prefill the name and a URL hint but leave the URL for the user. This is
+metadata only, not a port of Ferdium's recipe runtime.
+
+**Delivered in Stage 3.3:** workspaces and the tray/menu-bar menu. Quick switch
+shipped in Stage 3.2.
+
+### Stage 3.3 — Workspaces, recipes-lite, tray, and packaging docs
+
+Implemented:
+
+- **Workspaces.** Services carry a `workspaceId`; the config stores
+  `workspaces` plus `activeWorkspaceId` (schema v4, migrated automatically).
+  The sidebar, quick switch, native Services menu, and tray only show the
+  active workspace. Switching workspaces updates the active service and
+  **hibernates every view in the previous workspace** unless it is pinned
+  (`keepLoaded`) or playing media. Live services preload only inside the active
+  workspace. This deliberately avoids Ferdium's `keepAllWorkspacesLoaded`
+  default and its memory cost. Workspaces can be created, renamed, and deleted
+  from the sidebar footer; deleting one moves its services to a remaining
+  workspace.
+- **Recipes-lite service controls.** Per-service custom CSS and JavaScript with
+  separate enable toggles, injected as WebKit initialization scripts so they
+  survive every navigation. The script runs in page context only and has no
+  Tauri IPC. Also: an editor zoom preset (`set_zoom`), a spellcheck toggle
+  (HTML `spellcheck` attribute applied at document start), a stored proxy field
+  (WKWebView uses the macOS system proxy in this build), Downloads routed to
+  `~/Downloads` with collision-safe names via `on_download`, a session clear
+  action using `clear_all_browsing_data`, and an offline/retry overlay driven by
+  the `online`/`offline` events. Editing any of these reloads that service so
+  the new initialization scripts take effect.
+- **Menu-bar tray.** A template icon with the unread count (or a dot) as its
+  title, plus Show/Hide Kestrel, Quick Switch, a workspace submenu, Sleep Other
+  Services, and Quit. Unread, workspace, and window-visibility changes rebuild
+  the menu. Closing the window still only hides it; quitting from the tray uses
+  `app.exit(0)`.
+- **Packaging documentation.** Build and signing/notarization caveats are in
+  `README.md` ("Packaging a DMG") and below.
+
+**Acceptance:** switching workspaces releases the previous workspace's views;
+custom CSS/JS persists across navigation; the tray shows unread state and can
+switch workspaces, sleep inactive services, and quit cleanly.
 
 ### Stage 3.4 — Packaging and hardening
 
-- Strict CSP, window-state persistence, launch at login, auto-update,
-  signed/notarized DMG, export/import, app lock/Touch ID.
+Implemented in launch prep:
 
-This is deliberately more than one release's worth. If Stage 3 must be a single
-delivery, I would ship **3.1 + quick switch + native notifications** and defer
-workspaces, recipes-lite, and packaging to Stage 4.
+- Launch at login through a macOS login item.
+- Global Do Not Disturb in Settings, the tray, and the View menu.
+- Config export/import with a pre-import backup and restart.
+- Diagnostics: copied report, app/config paths, and config-folder shortcut.
+- Auto-update client with signed updater artifacts, a release workflow, and
+  GitHub Releases `latest.json` plumbing.
+
+Remaining:
+
+- Strict production CSP, app lock/Touch ID, and a signed/notarized DMG for
+  distribution. The update endpoint must point at a published Kestrel release
+  repository, and a Developer ID Application certificate is required.
+
+### macOS packaging notes
+
+Local ad-hoc build:
+
+```bash
+cd webdeck
+cargo tauri build
+# Universal Apple Silicon + Intel:
+cargo tauri build --target universal-apple-darwin
+# DMG only:
+cargo tauri build --bundles dmg
+```
+
+Outputs land in `src-tauri/target/release/bundle/` (`macos/Kestrel.app` and
+`dmg/Kestrel_<version>_<arch>.dmg`; universal builds use
+`target/universal-apple-darwin/release/bundle/`). The build runs
+`npm run build` first, so `dist/` must be current and `cargo tauri` must be on
+`PATH`.
+
+Without a Developer ID the app is ad-hoc signed. It runs locally, but a DMG
+copied to another Mac is quarantined by Gatekeeper. For a distributed build:
+
+1. Sign with a **Developer ID Application** certificate. Tauri reads
+   `APPLE_SIGNING_IDENTITY` (or `bundle.macOS.signingIdentity`) and the
+   `entitlements` plist if one is configured.
+2. Notarize with `xcrun notarytool submit <dmg> --apple-id … --team-id … --password … --wait`
+   (or let Tauri do it with `APPLE_ID`, `APPLE_PASSWORD`/`APPLE_API_KEY`, and
+   `APPLE_TEAM_ID`).
+3. Staple the ticket: `xcrun stapler staple <dmg>` and verify with
+   `spctl --assess --type open --context context:primary-signature -v <dmg>`.
+
+macOS / WKWebView caveats:
+
+- Kestrel targets macOS 14+ because per-service WebKit data stores and the
+  tested Tauri/wry APIs assume it. WebKit is supplied by the OS; there is no
+  bundled Chromium and no Widevine, so DRM video may not play.
+- Each loaded service is a separate WebKit content process. Hibernation and the
+  memory governor are the main controls; workspaces add another boundary.
+- Some sites sniff the embedded browser. Google account services require the
+  **Safari macOS** User-Agent; Widevine/DRM services may still refuse.
+- Microphone/camera prompts use the `Info.plist` usage strings generated by
+  Tauri. The app is not App-Sandboxed; it needs network and WebKit access, and
+  a sandboxed Mac App Store build would need a different entitlement and
+  download strategy.
+- Custom service CSS/JS runs with the page's privileges but without Tauri IPC
+  or app data. Treat pasted scripts as you would a browser userscript.
+- Clearing a service's data destroys its WebKit data store for that profile;
+  the user must sign in again. Config and caches live under
+  `~/Library/Application Support/com.kestrel.desktop/`.
+- Kestrel uses the bundle identifier `com.kestrel.desktop`. On first launch
+  after the rename it copies the legacy `com.webdeck.app` config, icons, window
+  state, WebKit stores, cookies, and HTTP storage into the new identifier, so
+  existing service sign-ins survive. The old folder is left in place as a
+  backup.
+
+This is deliberately more than one release's worth. Stage 3.3 covers
+workspaces, recipes-lite, the tray, and packaging documentation. Launch at
+login, global DND, export/import, diagnostics, and the auto-update client are
+complete; strict CSP, app lock, and distribution signing remain Stage 3.4.
 
 ---
 
-## Technical notes for WebDeck
+## Technical notes for Kestrel
 
 ### Memory pressure
 

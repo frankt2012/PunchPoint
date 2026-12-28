@@ -17,3 +17,8 @@ src-tauri/gen/schemas/
 # Local env
 .env
 .env.local
+
+# Signing material
+*.p12
+*.key
+*.mobileprovision

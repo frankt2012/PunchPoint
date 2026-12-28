@@ -50,6 +50,11 @@ internal static class Program
             // The clock has just checked the supervisor password; do not ask again.
             string? launchToken = ValueOf(args, "--launch-token");
 
+            // Diagnostics: pretend to be an older version when checking for updates.
+            string? pretendVersion = ValueOf(args, "--current-version");
+            if (pretendVersion is not null && Version.TryParse(pretendVersion, out var pretend))
+                UpdateNotifier.SetCurrentVersionOverride(pretend);
+
             var database = dbOverride is null ? Database.OpenDefault() : Database.Open(dbOverride);
             var store = new Store(database);
 

@@ -1,19 +1,42 @@
 use crate::commands;
 use crate::{AppState, MAIN_WEBVIEW};
-use tauri::menu::{MenuBuilder, MenuItemBuilder, PredefinedMenuItem, SubmenuBuilder};
+use tauri::menu::{
+    CheckMenuItemBuilder, MenuBuilder, MenuItemBuilder, PredefinedMenuItem, SubmenuBuilder,
+};
 use tauri::{AppHandle, Emitter, Manager};
 
-/// Rebuilds the native macOS menu. The Services menu mirrors the current
-/// sidebar order and binds ⌘1…⌘9, so shortcuts still work while a service
-/// webview (not the shell) has keyboard focus.
+/// Rebuilds the native menu. The Services menu mirrors the current sidebar
+/// order and binds CmdOrCtrl+1…9. macOS gets the standard app menu; Windows
+/// uses a conventional File/Edit/View/Services/Window/Help layout with Exit
+/// under File instead of a macOS-style app menu.
 pub fn install(app: &AppHandle) -> tauri::Result<()> {
-    let services = {
+    let (services, global_dnd) = {
         let state = app.state::<AppState>();
         let store = state.store.lock().unwrap();
-        store.config().services.clone()
+        let config = store.config();
+        (
+            config
+                .services
+                .iter()
+                .filter(|service| {
+                    config
+                        .active_workspace_id
+                        .as_ref()
+                        .is_none_or(|workspace| &service.workspace_id == workspace)
+                })
+                .cloned()
+                .collect::<Vec<_>>(),
+            config.settings.global_dnd,
+        )
     };
 
-    let app_menu = SubmenuBuilder::new(app, "WebDeck")
+    let check_updates = MenuItemBuilder::new("Check for Updates…")
+        .id("check-updates")
+        .build(app)?;
+    #[cfg(target_os = "macos")]
+    let app_menu = SubmenuBuilder::new(app, "Kestrel")
+        .item(&check_updates)
+        .separator()
         .about(None)
         .separator()
         .services()
@@ -30,11 +53,26 @@ pub fn install(app: &AppHandle) -> tauri::Result<()> {
         .accelerator("CmdOrCtrl+N")
         .build(app)?;
     let close_window = PredefinedMenuItem::close_window(app, None)?;
+    #[cfg(target_os = "macos")]
     let file_menu = SubmenuBuilder::new(app, "File")
         .item(&add_service)
         .separator()
         .item(&close_window)
         .build()?;
+    #[cfg(not(target_os = "macos"))]
+    let file_menu = {
+        let quit = MenuItemBuilder::new("Exit")
+            .id("quit")
+            .accelerator("CmdOrCtrl+Q")
+            .build(app)?;
+        SubmenuBuilder::new(app, "File")
+            .item(&add_service)
+            .separator()
+            .item(&close_window)
+            .separator()
+            .item(&quit)
+            .build()?
+    };
 
     let undo = PredefinedMenuItem::undo(app, None)?;
     let redo = PredefinedMenuItem::redo(app, None)?;
@@ -69,11 +107,24 @@ pub fn install(app: &AppHandle) -> tauri::Result<()> {
         .id("nav-home")
         .accelerator("CmdOrCtrl+Shift+H")
         .build(app)?;
+    let quick_switch = MenuItemBuilder::new("Quick Switch…")
+        .id("quick-switch")
+        .accelerator("CmdOrCtrl+K")
+        .build(app)?;
     let toggle_sidebar = MenuItemBuilder::new("Toggle Sidebar")
         .id("toggle-sidebar")
         .accelerator("CmdOrCtrl+B")
         .build(app)?;
+    let dnd = CheckMenuItemBuilder::with_id("toggle-dnd", "Do Not Disturb")
+        .accelerator("CmdOrCtrl+Shift+D")
+        .checked(global_dnd)
+        .build(app)?;
+    #[cfg(target_os = "macos")]
     let fullscreen = PredefinedMenuItem::fullscreen(app, None)?;
+    #[cfg(not(target_os = "macos"))]
+    let fullscreen = MenuItemBuilder::new("Fullscreen")
+        .id("toggle-fullscreen")
+        .build(app)?;
     let view_menu = SubmenuBuilder::new(app, "View")
         .item(&back)
         .item(&forward)
@@ -81,7 +132,9 @@ pub fn install(app: &AppHandle) -> tauri::Result<()> {
         .item(&reload)
         .item(&home)
         .separator()
+        .item(&quick_switch)
         .item(&toggle_sidebar)
+        .item(&dnd)
         .separator()
         .item(&fullscreen)
         .build()?;
@@ -117,6 +170,7 @@ pub fn install(app: &AppHandle) -> tauri::Result<()> {
         .item(&maximize)
         .build()?;
 
+    #[cfg(target_os = "macos")]
     let menu = MenuBuilder::new(app)
         .items(&[
             &app_menu,
@@ -127,6 +181,22 @@ pub fn install(app: &AppHandle) -> tauri::Result<()> {
             &window_menu,
         ])
         .build()?;
+    #[cfg(not(target_os = "macos"))]
+    let menu = {
+        let help_menu = SubmenuBuilder::new(app, "Help")
+            .item(&check_updates)
+            .build()?;
+        MenuBuilder::new(app)
+            .items(&[
+                &file_menu,
+                &edit_menu,
+                &view_menu,
+                &services_menu,
+                &window_menu,
+                &help_menu,
+            ])
+            .build()?
+    };
 
     app.set_menu(menu)?;
     Ok(())
@@ -139,8 +209,17 @@ pub fn on_menu_event(app: &AppHandle, event: tauri::menu::MenuEvent) {
         "add-service" => {
             let _ = app.emit_to(MAIN_WEBVIEW, "add-service", ());
         }
+        "quick-switch" => {
+            let _ = app.emit_to(MAIN_WEBVIEW, "quick-switch", ());
+        }
         "toggle-sidebar" => {
             let _ = app.emit_to(MAIN_WEBVIEW, "toggle-sidebar", ());
+        }
+        "toggle-dnd" => {
+            commands::toggle_global_dnd(app);
+        }
+        "check-updates" => {
+            let _ = app.emit_to(MAIN_WEBVIEW, "check-updates", ());
         }
         "nav-back" => {
             with_active(app, |manager, service| manager.back(&service.id));
@@ -149,12 +228,21 @@ pub fn on_menu_event(app: &AppHandle, event: tauri::menu::MenuEvent) {
             with_active(app, |manager, service| manager.forward(&service.id));
         }
         "reload" => {
-            with_active(app, |manager, service| manager.reload(&service.id));
+            commands::reload_active(app);
         }
         "nav-home" => {
             with_active(app, |manager, service| {
                 manager.home(&service.id, &service.url)
             });
+        }
+        "toggle-fullscreen" => {
+            if let Some(window) = app.get_window(crate::MAIN_WINDOW) {
+                let fullscreen = window.is_fullscreen().unwrap_or(false);
+                let _ = window.set_fullscreen(!fullscreen);
+            }
+        }
+        "quit" => {
+            app.exit(0);
         }
         _ if id.starts_with("service-") => {
             if let Ok(index) = id["service-".len()..].parse::<usize>() {
@@ -175,14 +263,21 @@ where
     }
 }
 
-fn switch_to_index(app: &AppHandle, index: usize) {
+pub fn switch_to_index(app: &AppHandle, index: usize) {
     let state = app.state::<AppState>();
     let id = {
         let store = state.store.lock().unwrap();
-        store
-            .config()
+        let config = store.config();
+        config
             .services
-            .get(index)
+            .iter()
+            .filter(|service| {
+                config
+                    .active_workspace_id
+                    .as_ref()
+                    .is_none_or(|workspace| &service.workspace_id == workspace)
+            })
+            .nth(index)
             .map(|service| service.id.clone())
     };
 

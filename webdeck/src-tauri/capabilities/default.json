@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "main-shell",
-  "description": "Permissions for WebDeck's trusted shell webview. Service webviews get no capability, so they cannot call Tauri commands.",
+  "description": "Permissions for Kestrel's trusted shell webview. Service webviews get no capability, so they cannot call Tauri commands.",
   "windows": ["main"],
   "webviews": ["main"],
   "permissions": [

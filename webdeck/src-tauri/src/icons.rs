@@ -1,4 +1,8 @@
-use crate::config::{IconMode, Service, UA_CHROME};
+#[cfg(not(target_os = "windows"))]
+use crate::config::UA_CHROME;
+#[cfg(target_os = "windows")]
+use crate::config::UA_CHROME_WINDOWS as UA_CHROME;
+use crate::config::{IconMode, Service};
 use crate::{commands, AppState, MAIN_WEBVIEW};
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use std::collections::{HashMap, HashSet};
@@ -86,7 +90,7 @@ impl IconManager {
                     let _ = app.emit_to(MAIN_WEBVIEW, "state-changed", snapshot);
                 }
                 Err(error) => {
-                    eprintln!("webdeck: icon fetch failed for {}: {error}", service.name);
+                    eprintln!("kestrel: icon fetch failed for {}: {error}", service.name);
                     if notify_errors {
                         let _ = app.emit_to(MAIN_WEBVIEW, "icon-error", error);
                     }
@@ -106,17 +110,22 @@ impl IconManager {
             .unwrap_or("")
             .to_lowercase();
 
-        let allowed = matches!(ext.as_str(), "png" | "svg" | "icns");
+        let allowed = matches!(ext.as_str(), "png" | "svg" | "icns" | "ico");
         if !allowed {
-            return Err("Choose a PNG, SVG, or ICNS file.".into());
+            #[cfg(target_os = "windows")]
+            return Err("Choose a PNG, SVG, or ICO file.".into());
+            #[cfg(not(target_os = "windows"))]
+            return Err("Choose a PNG, SVG, ICNS, or ICO file.".into());
         }
 
         let format = detect_format(bytes, "")
             .ok_or_else(|| "That file does not look like a supported image.".to_string())?;
 
         match (ext.as_str(), format) {
-            ("png", ImageFormat::Png) | ("svg", ImageFormat::Svg) | ("icns", ImageFormat::Icns) => {
-            }
+            ("png", ImageFormat::Png)
+            | ("svg", ImageFormat::Svg)
+            | ("icns", ImageFormat::Icns)
+            | ("ico", ImageFormat::Ico) => {}
             _ => return Err("The file contents do not match its extension.".into()),
         }
 
@@ -176,18 +185,25 @@ fn fetch_for(dir: &Path, service: &Service) -> Result<(), String> {
             let (bytes, content_type) = download(service.icon_value.trim())?;
             let format = detect_format(&bytes, &content_type)
                 .ok_or_else(|| "The custom icon URL did not return an image.".to_string())?;
+            if !is_usable_icon(format, &bytes) {
+                return Err("That icon is too small to display.".into());
+            }
             write_icon(dir, &service.id, &bytes, format)
         }
         IconMode::Auto => {
-            let candidates = auto_candidates(&service.url)?;
+            let candidates = auto_candidates(service)?;
             let mut last_error = "No favicon was found.".to_string();
             for url in candidates {
                 match download(&url) {
                     Ok((bytes, content_type)) => {
                         if let Some(format) = detect_format(&bytes, &content_type) {
-                            return write_icon(dir, &service.id, &bytes, format);
+                            if is_usable_icon(format, &bytes) {
+                                return write_icon(dir, &service.id, &bytes, format);
+                            }
+                            last_error = format!("{url} returned an icon that is too small.");
+                        } else {
+                            last_error = format!("{url} did not return an image.");
                         }
-                        last_error = format!("{url} did not return an image.");
                     }
                     Err(error) => last_error = error,
                 }
@@ -197,26 +213,261 @@ fn fetch_for(dir: &Path, service: &Service) -> Result<(), String> {
     }
 }
 
-fn auto_candidates(service_url: &str) -> Result<Vec<String>, String> {
-    let mut base = Url::parse(service_url).map_err(|_| {
+fn auto_candidates(service: &Service) -> Result<Vec<String>, String> {
+    let mut base = Url::parse(&service.url).map_err(|_| {
         "The service URL is not valid, so its favicon cannot be fetched.".to_string()
     })?;
     base.set_path("/");
     base.set_query(None);
     base.set_fragment(None);
 
+    let host = base.host_str().unwrap_or("").to_ascii_lowercase();
+    let google_host = is_google_host(&host);
+    let product_icon = Url::parse(&service.url)
+        .ok()
+        .and_then(|url| known_service_icon(&url));
+
     let mut candidates = Vec::new();
+    // Google product pages redirect to a shared sign-in page when there is no
+    // session, so their own HTML rarely exposes the product icon. Prefer the
+    // known product artwork, then the generic favicon service.
+    if let Some(icon) = product_icon {
+        candidates.push(icon);
+    } else if google_host {
+        candidates.push(google_favicon_url(&host));
+    }
+
+    candidates.extend(html_icon_candidates(service));
     for path in [
         "favicon.ico",
+        "assets/favicon.ico",
         "apple-touch-icon.png",
+        "apple-touch-icon-precomposed.png",
         "favicon.png",
         "favicon.svg",
+        "favicon-32x32.png",
+        "favicon-16x16.png",
     ] {
         if let Ok(url) = base.join(path) {
             candidates.push(url.to_string());
         }
     }
+
+    if is_public_host(&host) {
+        // Public favicon resolvers are a useful last resort for sites whose
+        // icon is behind auth, a CDN, or a redirect to a sign-in page.
+        if !google_host {
+            candidates.push(duckduckgo_favicon_url(&host));
+            candidates.push(google_favicon_url(&host));
+        } else {
+            candidates.push(duckduckgo_favicon_url(&host));
+        }
+        // Yandex returns a transparent 1x1 for hosts it cannot resolve; the
+        // dimension guard below rejects those instead of caching a blank tile.
+        candidates.push(yandex_favicon_url(&host));
+    }
+
+    let mut seen = HashSet::new();
+    candidates.retain(|url| seen.insert(url.clone()));
     Ok(candidates)
+}
+
+fn is_google_host(host: &str) -> bool {
+    host == "google.com" || host.ends_with(".google.com")
+}
+
+/// Known artwork for services whose web app is behind a login redirect or
+/// whose own favicon probing fails (or points at a placeholder). These are
+/// real icons hosted by the service (or its official brand asset).
+fn known_service_icon(url: &Url) -> Option<String> {
+    if let Some(icon) = google_product_icon(url) {
+        return Some(icon);
+    }
+    let host = url.host_str()?.to_ascii_lowercase();
+    let icon = match host.as_str() {
+        "web.postman.co" | "www.postman.com" | "postman.com" => {
+            "https://www.postman.com/_mk-www-next/icons/favicon-32x32.png"
+        }
+        "app.superlist.com" | "www.superlist.com" | "superlist.com" => {
+            "https://app.superlist.com/favicon.png"
+        }
+        "my.shad.ir" | "www.shad.ir" | "shad.ir" => {
+            "https://upload.wikimedia.org/wikipedia/commons/e/e1/%D9%86%D8%B4%D8%A7%D9%86%E2%80%8C%D9%88%D8%A7%D8%B1%D9%87%D9%94_%D8%B4%D8%A7%D8%AF.svg"
+        }
+        "plan.toggl.com" | "www.toggl.com" | "toggl.com" => {
+            "https://plan.toggl.com/images/meta/icons/favicon-32x32.png"
+        }
+        _ => return None,
+    };
+    Some(icon.to_string())
+}
+
+/// Google product pages use a shared sign-in origin, and the generic favicon
+/// service often returns the Google "G" rather than the product mark. These
+/// stable gstatic assets give Keep, Gmail, Drive, and friends their real icons.
+fn google_product_icon(url: &Url) -> Option<String> {
+    let host = url.host_str()?.to_ascii_lowercase();
+    let name = match host.as_str() {
+        "mail.google.com" => "gmail",
+        "drive.google.com" => "drive",
+        "calendar.google.com" => "calendar",
+        "meet.google.com" => "meet",
+        "chat.google.com" => "chat",
+        "keep.google.com" => "keep",
+        "voice.google.com" => "voice",
+        "sites.google.com" => "sites",
+        "docs.google.com" => {
+            let path = url.path();
+            if path.starts_with("/spreadsheets") {
+                "sheets"
+            } else if path.starts_with("/presentation") {
+                "slides"
+            } else if path.starts_with("/forms") {
+                "forms"
+            } else {
+                "docs"
+            }
+        }
+        _ => return None,
+    };
+    Some(format!(
+        "https://www.gstatic.com/images/branding/product/1x/{name}_2020q4_48dp.png"
+    ))
+}
+
+fn is_public_host(host: &str) -> bool {
+    if host.is_empty()
+        || host.eq_ignore_ascii_case("localhost")
+        || host.ends_with(".local")
+        || !host.contains('.')
+        || host.parse::<std::net::IpAddr>().is_ok()
+    {
+        return false;
+    }
+    true
+}
+
+fn google_favicon_url(host: &str) -> String {
+    format!("https://www.google.com/s2/favicons?domain={host}&sz=64")
+}
+
+fn duckduckgo_favicon_url(host: &str) -> String {
+    format!("https://icons.duckduckgo.com/ip3/{host}.ico")
+}
+
+fn yandex_favicon_url(host: &str) -> String {
+    format!("https://favicon.yandex.net/favicon/v2/{host}?size=32")
+}
+
+/// Reads `<link rel="...icon...">` declarations from the service page before
+/// guessing conventional paths. Sites such as Discord put the icon under an
+/// asset path that root-path probing cannot find.
+fn html_icon_candidates(service: &Service) -> Vec<String> {
+    let Ok(url) = Url::parse(&service.url) else {
+        return Vec::new();
+    };
+    let user_agent = service
+        .resolved_user_agent()
+        .unwrap_or_else(|| UA_CHROME.to_string());
+    let client = match reqwest::blocking::Client::builder()
+        .timeout(Duration::from_secs(8))
+        .user_agent(user_agent)
+        .build()
+    {
+        Ok(client) => client,
+        Err(_) => return Vec::new(),
+    };
+    let response = match client
+        .get(url.as_str())
+        .header(
+            reqwest::header::ACCEPT,
+            "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+        )
+        .send()
+    {
+        Ok(response) if response.status().is_success() => response,
+        _ => return Vec::new(),
+    };
+    let final_url = response.url().clone();
+    let bytes = match response.bytes() {
+        Ok(bytes) if bytes.len() <= 2 * 1024 * 1024 => bytes,
+        _ => return Vec::new(),
+    };
+    extract_icon_hrefs(&String::from_utf8_lossy(&bytes), &final_url)
+}
+
+fn extract_icon_hrefs(html: &str, base: &Url) -> Vec<String> {
+    let lower = html.to_ascii_lowercase();
+    let mut candidates = Vec::new();
+    let mut cursor = 0;
+    while let Some(relative) = lower[cursor..].find("<link") {
+        let start = cursor + relative;
+        let Some(close) = lower[start..].find('>') else {
+            break;
+        };
+        let end = start + close + 1;
+        let tag = &html[start..end];
+        let tag_lower = &lower[start..end];
+        if tag_lower.contains("icon") {
+            let rel = attr_value(tag, "rel").unwrap_or_default();
+            if rel.to_ascii_lowercase().contains("icon") {
+                if let Some(href) = attr_value(tag, "href") {
+                    let href = href.trim();
+                    if !href.is_empty() && !href.starts_with("data:") {
+                        if let Ok(absolute) = base.join(href) {
+                            if matches!(absolute.scheme(), "http" | "https") {
+                                candidates.push(absolute.to_string());
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        cursor = end;
+    }
+    candidates
+}
+
+fn attr_value(tag: &str, name: &str) -> Option<String> {
+    let lower = tag.to_ascii_lowercase();
+    let name = name.to_ascii_lowercase();
+    let bytes = tag.as_bytes();
+    let mut index = 0;
+    while index + name.len() <= lower.len() {
+        if lower[index..].starts_with(&name) {
+            let boundary = index == 0
+                || lower.as_bytes()[index - 1].is_ascii_whitespace()
+                || lower.as_bytes()[index - 1] == b'<';
+            if boundary {
+                let mut cursor = index + name.len();
+                while cursor < bytes.len() && bytes[cursor].is_ascii_whitespace() {
+                    cursor += 1;
+                }
+                if cursor < bytes.len() && bytes[cursor] == b'=' {
+                    cursor += 1;
+                    while cursor < bytes.len() && bytes[cursor].is_ascii_whitespace() {
+                        cursor += 1;
+                    }
+                    if cursor >= bytes.len() {
+                        return None;
+                    }
+                    let quote = bytes[cursor];
+                    if quote == b'"' || quote == b'\'' {
+                        let start = cursor + 1;
+                        let end = tag[start..].find(quote as char)? + start;
+                        return Some(tag[start..end].to_string());
+                    }
+                    let end = tag[cursor..]
+                        .find(|c: char| c.is_ascii_whitespace() || c == '>')
+                        .map(|offset| cursor + offset)
+                        .unwrap_or(bytes.len());
+                    return Some(tag[cursor..end].to_string());
+                }
+            }
+        }
+        index += 1;
+    }
+    None
 }
 
 fn download(url: &str) -> Result<(Vec<u8>, String), String> {
@@ -326,19 +577,68 @@ fn detect_format(bytes: &[u8], content_type: &str) -> Option<ImageFormat> {
     }
 }
 
+fn is_usable_icon(format: ImageFormat, bytes: &[u8]) -> bool {
+    let dimensions = match format {
+        ImageFormat::Png => png_dimensions(bytes),
+        ImageFormat::Gif => gif_dimensions(bytes),
+        ImageFormat::Ico => ico_dimensions(bytes),
+        _ => None,
+    };
+    match dimensions {
+        Some((width, height)) => width >= 16 && height >= 16,
+        None => true,
+    }
+}
+
+fn png_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
+    if bytes.len() >= 24 && &bytes[12..16] == b"IHDR" {
+        Some((
+            u32::from_be_bytes(bytes[16..20].try_into().ok()?),
+            u32::from_be_bytes(bytes[20..24].try_into().ok()?),
+        ))
+    } else {
+        None
+    }
+}
+
+fn gif_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
+    if bytes.len() >= 10 {
+        Some((
+            u16::from_le_bytes(bytes[6..8].try_into().ok()?) as u32,
+            u16::from_le_bytes(bytes[8..10].try_into().ok()?) as u32,
+        ))
+    } else {
+        None
+    }
+}
+
+fn ico_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
+    if bytes.len() >= 8 && bytes[0..4] == [0x00, 0x00, 0x01, 0x00] {
+        let width = if bytes[6] == 0 { 256 } else { bytes[6] as u32 };
+        let height = if bytes[7] == 0 { 256 } else { bytes[7] as u32 };
+        Some((width, height))
+    } else {
+        None
+    }
+}
+
 fn write_icon(dir: &Path, id: &str, bytes: &[u8], format: ImageFormat) -> Result<(), String> {
     remove_existing(dir, id);
 
     match format {
         ImageFormat::Ico => {
-            // Prefer PNG (Safari renders it everywhere); keep the ICO if sips
-            // cannot decode it.
             let ico_path = dir.join(format!("{id}.ico"));
             fs::write(&ico_path, bytes)
                 .map_err(|error| format!("Could not cache the ICO: {error}"))?;
-            let png_path = dir.join(format!("{id}.png"));
-            if convert_with_sips(&ico_path, &png_path).is_ok() {
-                let _ = fs::remove_file(&ico_path);
+            #[cfg(target_os = "macos")]
+            {
+                // Prefer PNG (Safari renders it everywhere); keep the ICO if
+                // sips cannot decode it. Chromium/WebView2 can render ICO
+                // directly, so Windows keeps the cached ICO.
+                let png_path = dir.join(format!("{id}.png"));
+                if convert_with_sips(&ico_path, &png_path).is_ok() {
+                    let _ = fs::remove_file(&ico_path);
+                }
             }
             Ok(())
         }
@@ -346,10 +646,18 @@ fn write_icon(dir: &Path, id: &str, bytes: &[u8], format: ImageFormat) -> Result
             let icns_path = dir.join(format!("{id}.icns"));
             fs::write(&icns_path, bytes)
                 .map_err(|error| format!("Could not cache the ICNS: {error}"))?;
-            let png_path = dir.join(format!("{id}.png"));
-            let converted = convert_with_sips(&icns_path, &png_path);
-            let _ = fs::remove_file(&icns_path);
-            converted.map_err(|_| "Could not convert that ICNS file.".to_string())
+            #[cfg(target_os = "macos")]
+            {
+                let png_path = dir.join(format!("{id}.png"));
+                let converted = convert_with_sips(&icns_path, &png_path);
+                let _ = fs::remove_file(&icns_path);
+                converted.map_err(|_| "Could not convert that ICNS file.".to_string())
+            }
+            #[cfg(not(target_os = "macos"))]
+            {
+                let _ = fs::remove_file(&icns_path);
+                Err("ICNS icons are supported on macOS only. Use PNG or SVG.".into())
+            }
         }
         other => {
             let path = dir.join(format!("{id}.{}", other.ext()));
@@ -358,6 +666,7 @@ fn write_icon(dir: &Path, id: &str, bytes: &[u8], format: ImageFormat) -> Result
     }
 }
 
+#[cfg(target_os = "macos")]
 fn convert_with_sips(input: &Path, output: &Path) -> Result<(), String> {
     let status = std::process::Command::new("sips")
         .args(["-s", "format", "png"])
@@ -414,5 +723,94 @@ fn mime_for_path(path: &Path) -> Option<&'static str> {
         "webp" => Some("image/webp"),
         "ico" => Some("image/x-icon"),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_declared_icon_links() {
+        let base = Url::parse("https://discord.com/app").unwrap();
+        let html = r#"<html><head><link href="/assets/favicon.ico" rel="icon"></head></html>"#;
+        assert_eq!(
+            extract_icon_hrefs(html, &base),
+            vec!["https://discord.com/assets/favicon.ico".to_string()]
+        );
+    }
+
+    #[test]
+    fn reads_quoted_and_uppercase_links() {
+        let base = Url::parse("https://example.com/").unwrap();
+        let html = r#"<LINK REL='apple-touch-icon' HREF='/icon.png'><link rel="stylesheet" href="/x.css">"#;
+        assert_eq!(
+            extract_icon_hrefs(html, &base),
+            vec!["https://example.com/icon.png".to_string()]
+        );
+    }
+
+    #[test]
+    fn ignores_data_icons() {
+        let base = Url::parse("https://example.com/").unwrap();
+        let html = r#"<link rel="icon" href="data:image/svg+xml,<svg></svg>">"#;
+        assert!(extract_icon_hrefs(html, &base).is_empty());
+    }
+    #[test]
+    fn rejects_tiny_favicon_pngs() {
+        let mut bytes = vec![0u8; 24];
+        bytes[..8].copy_from_slice(&[0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a]);
+        bytes[12..16].copy_from_slice(b"IHDR");
+        bytes[16..20].copy_from_slice(&1u32.to_be_bytes());
+        bytes[20..24].copy_from_slice(&1u32.to_be_bytes());
+        assert!(!is_usable_icon(ImageFormat::Png, &bytes));
+    }
+
+    #[test]
+    fn accepts_normal_favicon_pngs() {
+        let mut bytes = vec![0u8; 24];
+        bytes[..8].copy_from_slice(&[0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a]);
+        bytes[12..16].copy_from_slice(b"IHDR");
+        bytes[16..20].copy_from_slice(&32u32.to_be_bytes());
+        bytes[20..24].copy_from_slice(&32u32.to_be_bytes());
+        assert!(is_usable_icon(ImageFormat::Png, &bytes));
+    }
+
+    #[test]
+    fn favicon_fallbacks_skip_local_hosts() {
+        assert!(is_google_host("keep.google.com"));
+        assert!(!is_google_host("notgoogle.com"));
+        assert!(is_public_host("keep.google.com"));
+        assert!(!is_public_host("localhost"));
+        assert!(!is_public_host("printer.local"));
+        assert!(!is_public_host("127.0.0.1"));
+        assert!(!is_public_host("intranet"));
+    }
+    #[test]
+    fn known_hosts_get_specific_artwork() {
+        for (host, expected) in [
+            ("https://web.postman.co/home", "postman.com"),
+            ("https://app.superlist.com/", "superlist.com/favicon.png"),
+            ("https://my.shad.ir/", "wikimedia.org"),
+            ("https://plan.toggl.com/", "favicon-32x32.png"),
+        ] {
+            let url = Url::parse(host).unwrap();
+            let icon = known_service_icon(&url).expect("known host icon");
+            assert!(icon.contains(expected), "{host} -> {icon}");
+        }
+        let unknown = Url::parse("https://example.com/").unwrap();
+        assert!(known_service_icon(&unknown).is_none());
+    }
+
+    #[test]
+    fn google_products_get_specific_artwork() {
+        let keep = Url::parse("https://keep.google.com/u/0/").unwrap();
+        assert!(google_product_icon(&keep)
+            .unwrap()
+            .contains("keep_2020q4_48dp.png"));
+        let sheets = Url::parse("https://docs.google.com/spreadsheets/d/abc").unwrap();
+        assert!(google_product_icon(&sheets)
+            .unwrap()
+            .contains("sheets_2020q4_48dp.png"));
     }
 }

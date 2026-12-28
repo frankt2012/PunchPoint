@@ -375,25 +375,25 @@ public sealed class TimeCardsScreen : ScreenBase
         var period = SelectedPeriod;
         if (employee is null || period is null) return;
 
-        if (!PromptDialog.Confirm(this,
-                $"Re-type this employee's punches so they alternate IN, OUT, IN, OUT for " +
-                $"{period.Start:MMM d} – {period.End:MMM d, yyyy}?\n\n" +
-                "Punches that are already in sequence are left alone; breaks and paid hours are not touched."))
-            return;
+        var scope = FixSequencePrompt.Ask(this, Services.Store, employee, period);
+        if (scope == FixScope.None) return;
 
-        var changes = PunchSequence.Normalize(
-            Services.Store, employee.Id, period.Start, period.End.AddDays(1));
+        var fixes = PunchSequence.NormalizePeriod(
+            Services.Store, period.Start, period.End.AddDays(1),
+            scope == FixScope.ThisEmployee ? employee.Id : null,
+            Services.Settings.DayChangeOffsetMinutes);
 
-        if (changes.Count == 0)
+        if (fixes.Count == 0)
         {
             PromptDialog.Info(this, "Every day in this period already alternates IN and OUT. Nothing to fix.");
             return;
         }
 
-        Services.Store.Audit("Punch sequence fixed",
-            $"{employee.DisplayName} {period.Label}: " + string.Join("; ", changes.Select(c => c.Describe())));
+        var changes = fixes.SelectMany(f => f.Changes).ToList();
+        _sequenceNote = scope == FixScope.ThisEmployee
+            ? Describe(changes)
+            : $"re-typed {changes.Count} punch{(changes.Count == 1 ? "" : "es")} for {fixes.Count} employee{(fixes.Count == 1 ? "" : "s")}";
 
-        _sequenceNote = Describe(changes);
         Services.NotifyDataChanged();
         LoadEmployee();
     }

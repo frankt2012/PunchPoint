@@ -68,6 +68,15 @@ public sealed class MainForm : Form
         _services.DataChanged += () => { if (CurrentScreen is IRefreshable r) r.RefreshData(); };
 
         Show(string.IsNullOrWhiteSpace(startScreen) ? "dashboard" : startScreen!);
+
+        // An in-app update closed the clock with the installer; bring it back now.
+        Shown += (_, _) =>
+        {
+            if (!File.Exists(UpdateNotifier.ClockRestartMarker)) return;
+
+            try { File.Delete(UpdateNotifier.ClockRestartMarker); } catch { }
+            BeginInvoke(new Action(LaunchClock));
+        };
     }
 
     private Control BuildNav()

@@ -3,6 +3,20 @@
 What changed in each release, in plain language. Update checks read the newest **published**
 release, so a version stays a draft here until it has been tested on Windows.
 
+## 1.7.0 — 2026-12-28
+
+**Install updates from inside the app, and repair a whole period in one go.**
+
+- **Settings → Updates → Install now** (also offered by the daily check) downloads the new
+  installer, verifies it against the size and SHA-256 fingerprint published with the release,
+  and runs it — no browser, no hunting for the file. The installer closes both programs,
+  replaces the files and reopens PunchPoint; if the employee clock was running it is reopened
+  too. Nothing is downloaded until you press the button.
+- **Punch Editing → Fix in/out** now asks whether to repair **the employee on screen** or
+  **everyone with punches in the period**. The status line reports what was re-typed, every
+  change goes into the activity log, and days that already alternate are left alone.
+- `punchpoint fix-sequence` uses the same code path.
+
 ## 1.6.12 — 2026-12-01
 
 **The windows no longer fall apart when Windows display scaling is above 100%.**
