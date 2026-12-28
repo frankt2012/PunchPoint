@@ -33,29 +33,28 @@ internal static class FixSequencePrompt
             ShowInTaskbar = false,
             BackColor = Theme.Surface,
             Font = Theme.Body,
-            ClientSize = new Size(520, 300),
+            ClientSize = new Size(520, 250),
             Padding = new Padding(22, 16, 22, 14),
         };
         Theme.ApplyTitleBar(form);
 
-        var heading = new Label
+        var stack = new StackPanel(10);
+        stack.Add(new Label
         {
             Text = $"Fix in/out — {period.Start:MMM d} – {period.End:MMM d, yyyy}",
             Font = Theme.H2,
             ForeColor = Theme.Text,
-            Dock = DockStyle.Top,
-            Height = 34,
-        };
-
-        var explain = new Label
+            AutoSize = true,
+        });
+        stack.Add(new Label
         {
             Text = "Re-types punches so each day alternates IN, OUT, IN, OUT. Punches that are already " +
                    "in sequence are left alone; breaks and paid hours are never touched.",
             Font = Theme.Small,
             ForeColor = Theme.TextMuted,
-            Dock = DockStyle.Top,
-            Height = 46,
-        };
+            AutoSize = true,
+            MaximumSize = new Size(460, 0),
+        });
 
         var thisEmployee = new RadioButton
         {
@@ -75,16 +74,8 @@ internal static class FixSequencePrompt
             Enabled = people > 1,
         };
 
-        var choices = new FlowLayoutPanel
-        {
-            FlowDirection = FlowDirection.TopDown,
-            WrapContents = false,
-            Dock = DockStyle.Top,
-            AutoSize = true,
-            Padding = new Padding(0, 8, 0, 0),
-        };
-        choices.Controls.Add(thisEmployee);
-        choices.Controls.Add(all);
+        stack.Add(thisEmployee);
+        stack.Add(all);
 
         var buttons = new FlowLayoutPanel
         {
@@ -101,9 +92,7 @@ internal static class FixSequencePrompt
         buttons.Controls.Add(fix);
         buttons.Controls.Add(cancel);
 
-        form.Controls.Add(choices);
-        form.Controls.Add(explain);
-        form.Controls.Add(heading);
+        form.Controls.Add(stack);
         form.Controls.Add(buttons);
         form.AcceptButton = fix;
         form.CancelButton = cancel;

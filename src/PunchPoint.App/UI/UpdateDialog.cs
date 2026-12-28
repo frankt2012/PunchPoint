@@ -129,6 +129,23 @@ public sealed class UpdateDialog : Form
         CancelButton = _later;
 
         FormClosing += (_, _) => SkipRequested = _skip.Checked;
+
+        // Focus the primary button, not the read-only notes (which would show up fully selected).
+        ActiveControl = _install;
+    }
+
+    protected override void OnShown(EventArgs e)
+    {
+        base.OnShown(e);
+        // The notes box is read-only; a selected block just looks like a glitch.
+        foreach (Control control in Controls)
+        {
+            if (control is TextBox { ReadOnly: true } notes)
+            {
+                notes.SelectionLength = 0;
+                notes.Select(0, 0);
+            }
+        }
     }
 
     private void OpenReleasePage()
